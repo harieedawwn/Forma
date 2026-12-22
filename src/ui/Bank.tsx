@@ -2,10 +2,11 @@ import { useMemo, useState } from 'preact/hooks'
 import { BookOpen, Check, FileUp, Folder, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-preact'
 import type { BankGrade, BankQuestion, BankType } from '../core/types'
 import {
-  BANK_GRADES, createManualBankQuestion, extractBankFromDocx, KHTN_SUBJECTS, resolvePreviewHtml,
+  BANK_GRADES, createManualBankQuestion, extractBankFromDocx, extractEditableBankFields,
+  KHTN_SUBJECTS, resolvePreviewHtml, updateBankQuestion,
 } from '../core/bank'
 import { cleanNum } from '../core/docx'
-import { bank, go, pickedBankIds, removeBankItem, renameChapter, renameLesson, saveBankItems, toast } from '../store/state'
+import { bank, go, pickedBankIds, removeBankItem, removeBankItems, renameChapter, renameLesson, saveBankItems, toast } from '../store/state'
 import { t } from '../i18n'
 import { Btn, Danger, Field, Modal, pickFile, Seg, useDrop } from './kit'
 import { docError } from './TabDe'
@@ -72,6 +73,7 @@ export function Bank() {
   const picked = pickedBankIds.value
   const [importFile, setImportFile] = useState<File | null | 'open'>(null)
   const [addOpen, setAddOpen] = useState(false)
+  const [editing, setEditing] = useState<BankQuestion | null>(null)
   const [renaming, setRenaming] = useState<{ kind: 'chapter'; chapter: string } | { kind: 'lesson'; chapter: string; lesson: string } | null>(null)
 
   const subjects = useMemo(() => collectSubjects(all), [all])
@@ -233,11 +235,33 @@ export function Bank() {
       </header>
 
       {visible.length > 0 && <div class="bank-selbar">
-        <Btn kind="quiet" onClick={toggleAllVisible}>{allVisiblePicked ? t('bank.clearSel') : t('bank.selectAll')}</Btn>
+        {!allVisiblePicked && <Btn kind="quiet" onClick={toggleAllVisible}>{t('bank.selectAll')}</Btn>}
         {livePicked.size > 0 && <>
           <span class="small">{t('bank.selected', { n: livePicked.size })}</span>
           <Btn kind="quiet" onClick={() => { pickedBankIds.value = new Set() }}>{t('bank.clearSel')}</Btn>
         </>}
+        <div class="bank-selbar-acts">
+          {livePicked.size > 0 && !(allVisiblePicked && livePicked.size === visible.length) && <Danger
+            icon={<Trash2 size={15} />}
+            label={t('bank.deletePicked', { n: livePicked.size })}
+            ask={t('bank.deleteAsk', { n: livePicked.size })}
+            onDo={() => {
+              const ids = [...livePicked]
+              removeBankItems(ids)
+              toast(t('bank.deletedMany', { n: ids.length }), 'ok')
+            }}
+          />}
+          <Danger
+            icon={<Trash2 size={15} />}
+            label={t('bank.deleteAll', { n: visible.length })}
+            ask={t('bank.deleteAsk', { n: visible.length })}
+            onDo={() => {
+              const ids = visible.map(q => q.id)
+              removeBankItems(ids)
+              toast(t('bank.deletedMany', { n: ids.length }), 'ok')
+            }}
+          />
+        </div>
       </div>}
 
       <div class="desk">
@@ -248,7 +272,7 @@ export function Bank() {
             <Btn icon={<Plus size={18} />} onClick={() => setAddOpen(true)}>{t('bank.addManual')}</Btn>
           </div>
         </div> : visible.length === 0 ? <div class="blank"><p>{t('bank.emptyFilter')}</p></div> : <div class="bank-list">
-          {visible.map(q => <BankCard key={q.id} q={q} checked={livePicked.has(q.id)} onToggle={() => togglePick(q.id)} onDelete={() => removeBankItem(q.id)} />)}
+          {visible.map(q => <BankCard key={q.id} q={q} checked={livePicked.has(q.id)} onToggle={() => togglePick(q.id)} onEdit={() => setEditing(q)} onDelete={() => removeBankItem(q.id)} />)}
         </div>}
       </div>
     </main>
@@ -263,7 +287,7 @@ export function Bank() {
       onClose={() => setImportFile(null)}
     />}
 
-    {addOpen && <AddModal
+    {addOpen && <QuestionModal
       defaultType={typeFilter === 'all' ? 'mc' : typeFilter}
       defaultGrade={defaultGrade}
       defaultSubject={defaultSubject}
@@ -271,6 +295,17 @@ export function Bank() {
       defaultLesson={defaultLesson}
       tree={allTree}
       onClose={() => setAddOpen(false)}
+    />}
+
+    {editing && <QuestionModal
+      editing={editing}
+      defaultType={editing.type}
+      defaultGrade={editing.grade || defaultGrade}
+      defaultSubject={editing.subject}
+      defaultChapter={editing.chapter}
+      defaultLesson={editing.lesson}
+      tree={allTree}
+      onClose={() => setEditing(null)}
     />}
 
     {renaming && <RenameModal
@@ -300,7 +335,7 @@ function SubjectPicker({ value, onChange }: { value: string; onChange: (v: strin
   </div>
 }
 
-function BankCard({ q, checked, onToggle, onDelete }: { q: BankQuestion; checked: boolean; onToggle: () => void; onDelete: () => void }) {
+function BankCard({ q, checked, onToggle, onEdit, onDelete }: { q: BankQuestion; checked: boolean; onToggle: () => void; onEdit: () => void; onDelete: () => void }) {
   const html = useMemo(() => resolvePreviewHtml(q), [q])
   const path = [
     q.grade ? t('bank.gradeN', { n: q.grade }) : '',
@@ -316,7 +351,10 @@ function BankCard({ q, checked, onToggle, onDelete }: { q: BankQuestion; checked
       <span class={`bank-badge ${q.type}`}>{t(TYPE_LABEL[q.type])}</span>
       <span class="bank-path" title={path}>{path}</span>
       {q.answer && <span class="bank-ans">{t('answer')}: <b>{q.answer}</b></span>}
-      <Danger icon={<Trash2 size={16} />} ask={t('sure')} onDo={onDelete} />
+      <div class="bank-card-acts">
+        <Btn kind="quiet" icon={<Pencil size={16} />} aria-label={t('edit')} title={t('edit')} onClick={onEdit} />
+        <Danger icon={<Trash2 size={16} />} ask={t('sure')} onDo={onDelete} />
+      </div>
     </header>
     <div class="paper bank-preview" dangerouslySetInnerHTML={{ __html: html }} />
   </article>
@@ -423,7 +461,8 @@ function ImportModal({ initialFile, defaultGrade, defaultSubject, defaultChapter
   </Modal>
 }
 
-function AddModal({ defaultType, defaultGrade, defaultSubject, defaultChapter, defaultLesson, tree, onClose }: {
+function QuestionModal({ editing, defaultType, defaultGrade, defaultSubject, defaultChapter, defaultLesson, tree, onClose }: {
+  editing?: BankQuestion
   defaultType: BankType
   defaultGrade: BankGrade
   defaultSubject: string
@@ -432,16 +471,20 @@ function AddModal({ defaultType, defaultGrade, defaultSubject, defaultChapter, d
   tree: ChapterNode[]
   onClose: () => void
 }) {
-  const [type, setType] = useState<BankType>(defaultType)
-  const [grade, setGrade] = useState<BankGrade>(defaultGrade || '10')
-  const [subject, setSubject] = useState(defaultSubject)
-  const [chapter, setChapter] = useState(defaultChapter)
-  const [lesson, setLesson] = useState(defaultLesson)
-  const [stem, setStem] = useState('')
-  const [opts, setOpts] = useState<[string, string, string, string]>(['', '', '', ''])
-  const [ansMc, setAnsMc] = useState('A')
-  const [ansTf, setAnsTf] = useState('ĐSĐS')
-  const [ansSa, setAnsSa] = useState('')
+  const initFields = useMemo(
+    () => editing ? extractEditableBankFields(editing) : { stem: '', options: ['', '', '', ''] as [string, string, string, string] },
+    [editing],
+  )
+  const [type, setType] = useState<BankType>(editing?.type ?? defaultType)
+  const [grade, setGrade] = useState<BankGrade>(editing?.grade || defaultGrade || '10')
+  const [subject, setSubject] = useState(editing?.subject ?? defaultSubject)
+  const [chapter, setChapter] = useState(editing?.chapter ?? defaultChapter)
+  const [lesson, setLesson] = useState(editing?.lesson ?? defaultLesson)
+  const [stem, setStem] = useState(initFields.stem)
+  const [opts, setOpts] = useState<[string, string, string, string]>(initFields.options)
+  const [ansMc, setAnsMc] = useState(editing?.type === 'mc' && editing.answer ? editing.answer.toUpperCase().slice(0, 1) : 'A')
+  const [ansTf, setAnsTf] = useState(editing?.type === 'tf' && editing.answer ? editing.answer.padEnd(4, 'S').slice(0, 4) : 'ĐSĐS')
+  const [ansSa, setAnsSa] = useState(editing?.type === 'sa' ? editing.answer : '')
 
   const chapters = useMemo(() => tree.map(x => x.chapter).filter(Boolean), [tree])
   const lessons = useMemo(() => (tree.find(x => x.chapter === chapter)?.lessons ?? []).map(x => x.lesson).filter(Boolean), [tree, chapter])
@@ -449,27 +492,41 @@ function AddModal({ defaultType, defaultGrade, defaultSubject, defaultChapter, d
   const setOpt = (i: number, v: string) => setOpts(prev => prev.map((x, j) => j === i ? v : x) as [string, string, string, string])
   const answer = type === 'mc' ? ansMc : type === 'tf' ? ansTf : ansSa
 
+  const contentChanged = !editing
+    || type !== editing.type
+    || stem !== initFields.stem
+    || (type !== 'sa' && opts.some((o, i) => o !== initFields.options[i]))
+
   const previewHtml = useMemo(() => {
+    if (editing && !contentChanged) return resolvePreviewHtml(editing)
     if (!stem.trim()) return ''
     try {
       return createManualBankQuestion({ type, grade, subject, chapter, lesson, stem, options: opts, answer }).previewHtml
     } catch {
       return ''
     }
-  }, [type, grade, subject, chapter, lesson, stem, opts, answer])
+  }, [editing, contentChanged, type, grade, subject, chapter, lesson, stem, opts, answer])
 
   const save = () => {
-    if (!stem.trim()) return toast(t('bank.errStem'), 'bad')
-    if (type !== 'sa' && opts.some(o => !o.trim())) return toast(t('bank.errOptions'), 'bad')
+    if (contentChanged) {
+      if (!stem.trim()) return toast(t('bank.errStem'), 'bad')
+      if (type !== 'sa' && opts.some(o => !o.trim())) return toast(t('bank.errOptions'), 'bad')
+    }
     if (type === 'sa' && !cleanNum(ansSa)) return toast(t('bank.errAnswer'), 'bad')
-    const q = createManualBankQuestion({ type, grade, subject, chapter, lesson, stem, options: opts, answer })
-    saveBankItems([q])
-    toast(t('bank.added'), 'ok')
+    if (editing) {
+      const updated = updateBankQuestion(editing, { type, grade, subject, chapter, lesson, stem, options: opts, answer }, contentChanged)
+      saveBankItems([updated])
+      toast(t('bank.edited'), 'ok')
+    } else {
+      const q = createManualBankQuestion({ type, grade, subject, chapter, lesson, stem, options: opts, answer })
+      saveBankItems([q])
+      toast(t('bank.added'), 'ok')
+    }
     onClose()
   }
 
   return <Modal
-    title={t('bank.addTitle')}
+    title={editing ? t('bank.editTitle') : t('bank.addTitle')}
     wide
     onClose={onClose}
     foot={<><Btn onClick={onClose}>{t('cancel')}</Btn><Btn kind="main" onClick={save}>{t('save')}</Btn></>}

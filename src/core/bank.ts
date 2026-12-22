@@ -532,10 +532,7 @@ export function createManualBankQuestion(input: ManualQuestionInput): BankQuesti
   const previewHtml = buildPreviewHtml(blockList, [])
   const searchText = extractSearchText(blockList)
 
-  let answer = input.answer.trim()
-  if (input.type === 'mc') answer = answer.toUpperCase().slice(0, 1)
-  else if (input.type === 'tf') answer = answer.toUpperCase().replace(/D/g, 'Đ').replace(/[^ĐS]/g, '').padEnd(4, 'S').slice(0, 4)
-  else answer = cleanNum(answer)
+  const answer = normalizeBankAnswer(input.type, input.answer)
 
   return {
     id: uid(),
@@ -549,6 +546,100 @@ export function createManualBankQuestion(input: ManualQuestionInput): BankQuesti
     previewHtml,
     searchText,
     createdAt: Date.now(),
+  }
+}
+
+function normalizeBankAnswer(type: BankType, raw: string): string {
+  const answer = raw.trim()
+  if (type === 'mc') return answer.toUpperCase().slice(0, 1)
+  if (type === 'tf') return answer.toUpperCase().replace(/D/g, 'Đ').replace(/[^ĐS]/g, '').padEnd(4, 'S').slice(0, 4)
+  return cleanNum(answer)
+}
+
+function blockPlainText(el: Element): string {
+  const parts: string[] = []
+  const walk = (n: Node) => {
+    if (n.nodeType !== 1) return
+    const cur = n as Element
+    if ((cur.namespaceURI === W && cur.localName === 't') || (cur.namespaceURI === M && cur.localName === 't')) {
+      if (cur.textContent) parts.push(cur.textContent)
+      return
+    }
+    if (cur.namespaceURI === W && cur.localName === 'tab') { parts.push('\t'); return }
+    if (cur.namespaceURI === W && (cur.localName === 'br' || cur.localName === 'cr')) { parts.push('\n'); return }
+    for (const c of Array.from(cur.childNodes)) walk(c)
+  }
+  walk(el)
+  return parts.join('').trim()
+}
+
+/** Tách nội dung chữ (đề bài + 4 phương án) từ blocksXml để điền sẵn vào hộp thoại Sửa câu hỏi. */
+export function extractEditableBankFields(q: BankQuestion): { stem: string; options: [string, string, string, string] } {
+  const options: [string, string, string, string] = ['', '', '', '']
+  let rawLines: string[] = []
+  try {
+    const doc = parseXml(q.blocksXml)
+    for (const b of kids(doc.documentElement)) {
+      const txt = blockPlainText(b)
+      if (!txt) continue
+      for (const line of txt.split(/\r?\n/)) {
+        const t = line.trim()
+        if (t) rawLines.push(t)
+      }
+    }
+  } catch {
+    rawLines = q.searchText ? [q.searchText] : []
+  }
+  if (rawLines.length) rawLines[0] = rawLines[0].replace(Q_HEAD_RE, '').trim()
+  rawLines = rawLines.filter(Boolean)
+
+  if (q.type === 'sa') return { stem: rawLines.join('\n'), options }
+
+  const optRe = q.type === 'mc' ? /^([A-D])\s*[.:)]\s*(.*)$/ : /^([a-d])\s*[).:]\s*(.*)$/
+  const splitRe = q.type === 'mc' ? /(?:\t|\s{2,})(?=[A-D]\s*[.:)])/ : /(?:\t|\s{2,})(?=[a-d]\s*[).:])/
+  const stemLines: string[] = []
+  let inOpts = false
+  let lastIdx = -1
+
+  for (const line of rawLines) {
+    const segs = line.split(splitRe).map(x => x.trim()).filter(Boolean)
+    for (const seg of segs) {
+      const m = optRe.exec(seg)
+      if (m) {
+        inOpts = true
+        const idx = (q.type === 'mc' ? 'ABCD' : 'abcd').indexOf(m[1])
+        if (idx >= 0) {
+          options[idx] = m[2].trim()
+          lastIdx = idx
+        }
+      } else if (!inOpts) {
+        stemLines.push(seg)
+      } else if (lastIdx >= 0) {
+        options[lastIdx] = `${options[lastIdx]} ${seg}`.trim()
+      }
+    }
+  }
+
+  return { stem: stemLines.join('\n'), options }
+}
+
+/** Cập nhật câu hỏi trong kho: giữ nguyên blocksXml/ảnh gốc khi chỉ sửa phân loại hoặc đáp án. */
+export function updateBankQuestion(orig: BankQuestion, input: ManualQuestionInput, contentChanged: boolean): BankQuestion {
+  if (!contentChanged && input.type === orig.type) {
+    return {
+      ...orig,
+      grade: input.grade ?? '',
+      subject: input.subject.trim(),
+      chapter: input.chapter.trim(),
+      lesson: input.lesson.trim(),
+      answer: normalizeBankAnswer(input.type, input.answer),
+    }
+  }
+  const rebuilt = createManualBankQuestion(input)
+  return {
+    ...rebuilt,
+    id: orig.id,
+    createdAt: orig.createdAt,
   }
 }
 

@@ -25,6 +25,7 @@ export const db = {
   papers: <T>(exam: string) => tx<T[]>('papers', 'readonly', t => t.objectStore('papers').index('exam').getAll(exam)),
   put: (s: Store, k: string, v: unknown) => tx(s, 'readwrite', t => { t.objectStore(s).put(v, k) }),
   del: (s: Store, k: string) => tx(s, 'readwrite', t => { t.objectStore(s).delete(k) }),
+  delMany: (s: Store, ks: string[]) => tx(s, 'readwrite', t => { const os = t.objectStore(s); for (const k of ks) os.delete(k) }),
   async delExam(id: string) {
     const ps = await db.papers<{ id: string }>(id)
     await tx(['exams', 'papers', 'docs', 'images'], 'readwrite', t => { t.objectStore('exams').delete(id); t.objectStore('docs').delete(id); for (const p of ps) { t.objectStore('papers').delete(p.id); t.objectStore('images').delete(p.id) } })

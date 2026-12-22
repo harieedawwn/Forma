@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import {
   assembleDocxFromBank, buildMatrixRows, createManualBankQuestion, drawQuestionsFromMatrix,
-  extractBankFromDocx, resolvePreviewHtml, validateMatrix,
+  extractBankFromDocx, extractEditableBankFields, resolvePreviewHtml, updateBankQuestion, validateMatrix,
 } from '../src/core/bank'
 import { openDocx, parseExam } from '../src/core/docx'
 import { buildDocx } from '../src/core/build'
@@ -206,5 +206,57 @@ describe('Kho câu hỏi (Personal Question Bank)', () => {
     expect(drawn.filter(q => q.chapter === 'Chương 2' && q.type === 'sa').length).toBe(2)
     // Không trùng câu hỏi
     expect(new Set(drawn.map(q => q.id)).size).toBe(7)
+  })
+
+  it('Sửa câu hỏi trong kho: tách đề/phương án, giữ nguyên blocksXml/ảnh khi chỉ sửa phân loại & đáp án, cập nhật OMML khi sửa nội dung', async () => {
+    const img = new Uint8Array([137, 80, 78, 71, 5, 6, 7, 8])
+    const [orig] = await extractBankFromDocx(await makeDocxWithImage('Mạch điện gồm tụ $C$', img), {
+      grade: '11',
+      subject: 'Vật lí',
+      chapter: 'Chương 1',
+      lesson: 'Bài 1',
+    })
+
+    const fields = extractEditableBankFields(orig)
+    expect(fields.stem).toContain('Mạch điện')
+    expect(fields.options).toEqual(['Đúng', 'Sai 1', 'Sai 2', 'Sai 3'])
+
+    // Chỉ sửa phân loại + đáp án -> giữ nguyên blocksXml, previewHtml, media, id, createdAt
+    const metaOnly = updateBankQuestion(orig, {
+      type: orig.type,
+      grade: '12',
+      subject: 'Vật lí',
+      chapter: 'Chương 2',
+      lesson: 'Bài 3',
+      stem: fields.stem,
+      options: fields.options,
+      answer: 'C',
+    }, false)
+    expect(metaOnly.id).toBe(orig.id)
+    expect(metaOnly.createdAt).toBe(orig.createdAt)
+    expect(metaOnly.grade).toBe('12')
+    expect(metaOnly.chapter).toBe('Chương 2')
+    expect(metaOnly.lesson).toBe('Bài 3')
+    expect(metaOnly.answer).toBe('C')
+    expect(metaOnly.blocksXml).toBe(orig.blocksXml)
+    expect(metaOnly.previewHtml).toBe(orig.previewHtml)
+    expect(metaOnly.media).toBe(orig.media)
+
+    // Sửa nội dung + công thức LaTeX -> giữ id/createdAt, tái tạo OMML & previewHtml
+    const edited = updateBankQuestion(orig, {
+      type: 'mc',
+      grade: '11',
+      subject: 'Vật lí',
+      chapter: 'Chương 1',
+      lesson: 'Bài 1',
+      stem: 'Điện dung tụ điện $C = \\frac{Q}{U}$ có đơn vị là gì?',
+      options: ['Fara (F)', 'Vôn (V)', 'Ampe (A)', 'Ôm (Ω)'],
+      answer: 'A',
+    }, true)
+    expect(edited.id).toBe(orig.id)
+    expect(edited.createdAt).toBe(orig.createdAt)
+    expect(edited.blocksXml).toContain('oMath')
+    expect(edited.previewHtml).toContain('<math')
+    expect(edited.searchText).toContain('Fara')
   })
 })

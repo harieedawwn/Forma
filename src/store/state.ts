@@ -109,6 +109,18 @@ export function removeBankItem(id: string) {
   }
   db.del('bank', id).catch(fail)
 }
+export function removeBankItems(ids: string[]) {
+  if (!ids.length) return
+  const drop = new Set(ids)
+  bank.value = bank.value.filter(x => !drop.has(x.id))
+  if (pickedBankIds.value.size) {
+    const next = new Set(pickedBankIds.value)
+    let changed = false
+    for (const id of ids) { if (next.delete(id)) changed = true }
+    if (changed) pickedBankIds.value = next
+  }
+  db.delMany('bank', ids).catch(fail)
+}
 export function renameChapter(oldName: string, newName: string) {
   const next = newName.trim()
   if (!next || next === oldName) return
