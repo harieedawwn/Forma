@@ -85,9 +85,13 @@ function para(p: Element, img: Images): string {
 }
 function table(t: Element, img: Images): string {
   const b = child(child(t, 'tblPr'), 'tblBorders'), st = wval(child(child(t, 'tblPr'), 'tblStyle')), lined = b ? kids(b).some(k => !/^(none|nil)$/.test(wval(k) ?? '')) : (!!st && !/^TableNormal/.test(st)) || Array.from(t.getElementsByTagNameNS(W, 'tcBorders')).some(c => kids(c).some(k => !/^(none|nil)$/.test(wval(k) ?? '')))
-  return `<table class="${lined ? 'd-line' : ''}">${kids(t).filter(k => k.localName === 'tr').map(r => `<tr>${kids(r).filter(k => k.localName === 'tc').map(c => {
+  const tg = child(t, 'tblGrid'), grid = tg ? kids(tg).filter(k => k.localName === 'gridCol').map(k => +(wval(k, 'w') ?? 0)) : []
+  const totalW = grid.reduce((a, x) => a + x, 0)
+  const cols = totalW > 0 ? `<colgroup>${grid.map(w => `<col style="width:${(w * 100 / totalW).toFixed(2)}%">`).join('')}</colgroup>` : ''
+  return `<table class="${lined ? 'd-line' : ''}">${cols}${kids(t).filter(k => k.localName === 'tr').map(r => `<tr>${kids(r).filter(k => k.localName === 'tc').map(c => {
     const p = child(c, 'tcPr'), s = wval(child(p, 'gridSpan')), vm = child(p, 'vMerge'); if (vm && wval(vm) !== 'restart') return '<td class="d-vm"></td>'
-    return `<td${s ? ` colspan="${s}"` : ''}>${blocks(kids(c), img)}</td>`
+    const cb = child(p, 'tcBorders'), boxed = !lined && !!cb && kids(cb).some(k => !/^(none|nil)$/.test(wval(k) ?? ''))
+    return `<td${s ? ` colspan="${s}"` : ''}${boxed ? ' class="d-cellbox"' : ''}>${blocks(kids(c), img)}</td>`
   }).join('')}</tr>`).join('')}</table>`
 }
 export const blocks = (bs: Element[], img: Images) => bs.map(b => isW(b, 'p') ? para(b, img) : isW(b, 'tbl') ? table(b, img) : '').join('')

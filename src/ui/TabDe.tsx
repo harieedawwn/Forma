@@ -9,7 +9,7 @@ import { parseCsv, readXlsx } from '../core/xlsx'
 import { autoScore } from '../core/score'
 import { matchPreset, PRESETS } from '../core/presets'
 import { docBusy, docState, examHtml, exportOrigin, importDoc, loadDoc, packZip, reshuffle } from '../store/doc'
-import { applyExamPreset, go, papers, patchExam, saveExam, toast } from '../store/state'
+import { applyExamPreset, go, papers, patchExam, saveExam, settings, toast } from '../store/state'
 import { printPage, saveFile } from '../core/platform'
 import { t, type TKey } from '../i18n'
 import { Btn, Field, Num, pickFile, Seg, Stepper, Switch, Text, useDrop } from './kit'
@@ -17,7 +17,7 @@ import { sheetPdf } from './TabPhieu'
 import { QrScan } from './Qr'
 import { printHtml } from './print'
 
-export const docError = (e: unknown) => { const m = (e as Error).message; toast(t((['oldDoc', 'notDocx', 'noQuestions'].includes(m) ? `err.${m}` : 'err.any') as TKey), 'bad') }
+export const docError = (e: unknown) => { const m = (e as Error).message; toast(t((['oldDoc', 'notDocx', 'noQuestions', 'scannedPdf'].includes(m) ? `err.${m}` : 'err.any') as TKey), 'bad') }
 
 export function TabDe({ e }: { e: Exam }) {
   useEffect(() => { loadDoc(e).catch(docError) }, [e.id])
@@ -32,7 +32,7 @@ function WithDoc({ e }: { e: Exam }) {
   const view = useRef<HTMLDivElement>(null), [zip, setZip] = useState<number | null>(null), [origBusy, setOrigBusy] = useState(false)
   const set = (o: Partial<Exam['opts']>) => saveExam(reshuffle({ ...e, opts: { ...e.opts, ...o } }, p))
   const cur = e.codes[code] ? code : ''
-  const html = useMemo(() => examHtml(e, s, cur), [s, cur, e.plans, e.keyFix, e.opts.header, e.name, e.subject, e.minutes])
+  const html = useMemo(() => examHtml(e, s, cur), [s, cur, e.plans, e.keyFix, e.opts.header, e.name, e.subject, e.minutes, e.org, e.examType, settings.value.school])
   const warns = p.questions.filter(q => q.warn.length && !e.keyFix?.[q.id]), noKey = p.questions.filter(q => q.type !== 'essay' && !keyOf(q, e.keyFix))
   const over = e.struct.n1 > 40 || e.struct.n2 > 8 || e.struct.n3 > 6
   const open = (id: string) => { setSel(sel === id ? null : id); setCode(''); requestAnimationFrame(() => document.getElementById('q-' + id)?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })) }
@@ -58,6 +58,10 @@ function WithDoc({ e }: { e: Exam }) {
             <Field label={t('de.start')}><Text inputMode="numeric" maxLength={6} value={e.opts.start} onSave={v => /^\d{2,6}$/.test(v) ? set({ start: v }) : toast(t('err.code'), 'bad')} /></Field></div>
           <div class="chips">{([['questions', 'de.mixQ'], ['options', 'de.mixO'], ['header', 'de.header']] as const).map(([k, l]) => <button type="button" key={k} aria-pressed={e.opts[k]} onClick={() => set({ [k]: !e.opts[k] })}>{t(l)}</button>)}</div>
         </fieldset>
+        {e.opts.header && <div class="pair">
+          <Field label={t('de.org')}><Text value={e.org ?? ''} placeholder={settings.value.school} onSave={v => patchExam({ org: v.trim() || undefined })} /></Field>
+          <Field label={t('de.examType')}><Text value={e.examType ?? ''} placeholder={t('de.examTypeDef')} onSave={v => patchExam({ examType: v.trim() || undefined })} /></Field>
+        </div>}
         {e.locked && <div class="note"><Lock size={16} /><span>{t('de.locked')}</span><Btn kind="quiet" icon={<LockOpen size={16} />} onClick={() => patchExam({ locked: false })}>{t('de.unlock')}</Btn></div>}
         {e.locked && papers.value.length > 0 && <p class="small">{t('de.lockedPapers', { n: papers.value.length })}</p>}
         {over && <div class="note bad"><CircleAlert size={16} /><span>{t('de.over')}</span></div>}
@@ -79,7 +83,7 @@ function WithDoc({ e }: { e: Exam }) {
     </aside>
     <main class="stage">
       <div class="codes"><div class="codetabs" role="tablist" aria-label={t('code')}><button role="tab" aria-selected={!cur} onClick={() => setCode('')}>{t('de.origin')}</button>{Object.keys(e.codes).map(c => <button role="tab" key={c} aria-selected={cur === c} onClick={() => setCode(c)}>{c}</button>)}</div>
-        <Btn kind="quiet" icon={<FileUp size={16} />} onClick={() => pickFile('.docx', false, f => importDoc(f[0], e).catch(docError))}>{t('de.replace')}</Btn></div>
+        <Btn kind="quiet" icon={<FileUp size={16} />} onClick={() => pickFile('.docx,.pdf', false, f => importDoc(f[0], e).catch(docError))}>{t('de.replace')}</Btn></div>
       <div class="desk" ref={view} tabIndex={0} aria-label={t('de.view')} role="region"><article class="paper" key={cur} dangerouslySetInnerHTML={{ __html: html }} /></div>
       {noKey.length > 0 && !sel && <p class="stage-note">{t('de.noKey', { n: noKey.length })}</p>}
     </main>
@@ -122,7 +126,7 @@ function KeyOnly({ e }: { e: Exam }) {
   const files = async (fs: File[]) => {
     const f = fs[0]
     try {
-      if (/\.docx?$/i.test(f.name)) await importDoc(f, e).catch(docError)
+      if (/\.(?:docx?|pdf)$/i.test(f.name)) await importDoc(f, e).catch(docError)
       else if (/\.csv$/i.test(f.name)) merge(parseAnswerTable([{ name: '', rows: parseCsv(await f.text()) }]))
       else merge(parseAnswerTable(await readXlsx(await f.arrayBuffer())))
     } catch { toast(t('err.xlsx'), 'bad') }
@@ -134,7 +138,7 @@ function KeyOnly({ e }: { e: Exam }) {
     <aside class="pane"><div class="pane-body"><Info e={e} />
       <PresetPicker e={e} />
       <div class="group three"><Field label={t('part1')}><Num value={e.struct.n1} max={40} onSave={n => struct({ n1: Math.min(40, Math.round(n)) })} /></Field><Field label={t('part2')}><Num value={e.struct.n2} max={16} onSave={n => struct({ n2: Math.min(16, Math.round(n)) })} /></Field><Field label={t('part3')}><Num value={e.struct.n3} max={12} onSave={n => struct({ n3: Math.min(12, Math.round(n)) })} /></Field></div>
-      <div class="group"><Btn icon={<ScanQrCode size={18} />} onClick={() => setScan(true)}>{t('key.scan')}</Btn><Btn icon={<Sheet size={18} />} onClick={() => pickFile('.xlsx,.csv', false, files)}>{t('key.excel')}</Btn><Btn icon={<FileUp size={18} />} onClick={() => pickFile('.docx', false, files)}>{t('key.word')}</Btn><Btn icon={<BookOpen size={18} />} onClick={() => go('/kho')}>{t('bank.fromBank')}</Btn></div>
+      <div class="group"><Btn icon={<ScanQrCode size={18} />} onClick={() => setScan(true)}>{t('key.scan')}</Btn><Btn icon={<Sheet size={18} />} onClick={() => pickFile('.xlsx,.csv', false, files)}>{t('key.excel')}</Btn><Btn icon={<FileUp size={18} />} onClick={() => pickFile('.docx,.pdf', false, files)}>{t('key.word')}</Btn><Btn icon={<BookOpen size={18} />} onClick={() => go('/kho')}>{t('bank.fromBank')}</Btn></div>
     </div></aside>
     <main class={`stage${d.over ? ' over' : ''}`}><div class="keys">
       {codes.map(c => { const k = e.codes[c]; return <section class="keycard" key={c}><header><h3>{t('code')} {c}</h3><Btn kind="quiet" onClick={() => { const x = { ...e.codes }; delete x[c]; patchExam({ codes: x }) }}>{t('delete')}</Btn></header>

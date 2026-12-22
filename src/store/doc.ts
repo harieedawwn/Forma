@@ -4,6 +4,7 @@ import JSZip from 'jszip'
 import QRCode from 'qrcode'
 import type { Exam } from '../core/types'
 import { openDocx, parseExam, type Parsed, type Source } from '../core/docx'
+import { pdfToDocx } from '../core/pdfImport'
 import { makePlans, originKey, planKey } from '../core/shuffle'
 import { applyPlan, buildDocx, buildOriginDocx, lacksHeader, markOriginAnswers, type HeaderInfo } from '../core/build'
 import { blocks, loadImages, type Images } from '../core/html'
@@ -44,21 +45,37 @@ export async function importDoc(file: File, into?: Exam): Promise<Exam> {
   docBusy.value = true
   try {
     if (/\.doc$/i.test(file.name)) throw new Error('oldDoc')
-    const data = await file.arrayBuffer(), base = into ?? newExam(file.name.replace(/\.docx$/i, '').replace(/[_]+/g, ' ').trim())
+    const isPdf = /\.pdf$/i.test(file.name)
+    let data: ArrayBuffer
+    if (isPdf) {
+      const bytes = await pdfToDocx(await file.arrayBuffer())
+      data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+    } else {
+      data = await file.arrayBuffer()
+    }
+    const base = into ?? newExam(file.name.replace(/\.(?:docx|pdf)$/i, '').replace(/[_]+/g, ' ').trim())
     let s: DocState
     try { s = await mount(base.id, data) } catch { throw new Error('notDocx') }
     if (!s.parsed.questions.length) { docState.value = null; throw new Error('noQuestions') }
-    const e = reshuffle({ ...base, docName: file.name, keyFix: undefined, locked: false, plans: undefined, opts: { ...base.opts, lockQ: [], lockO: [], header: s.bare } }, s.parsed)
+    const docName = isPdf ? file.name.replace(/\.pdf$/i, '.docx') : file.name
+    const e = reshuffle({ ...base, docName, keyFix: undefined, locked: false, plans: undefined, opts: { ...base.opts, lockQ: [], lockO: [], header: s.bare } }, s.parsed)
     await db.put('docs', e.id, data); saveExam(e); return e
   } finally { docBusy.value = false }
 }
 
-const headerOf = (e: Exam): HeaderInfo | undefined => e.opts.header ? { school: settings.value.school, exam: e.name, subject: e.subject, minutes: e.minutes } : undefined
+const headerOf = (e: Exam, s?: DocState | null): HeaderInfo | undefined => e.opts.header ? {
+  school: e.org?.trim() || settings.value.school,
+  examType: e.examType?.trim() || t('de.examTypeDef'),
+  exam: e.name,
+  subject: e.subject,
+  minutes: e.minutes,
+  pagesHint: Math.max(1, Math.ceil((s?.parsed.questions.length ?? (e.struct.n1 + e.struct.n2 + e.struct.n3)) / 8)),
+} : undefined
 
 /** HTML một mã đề; code rỗng là đề gốc có đánh dấu đáp án. */
 export function examHtml(e: Exam, s: DocState, code: string): string {
   const p = parseExam(s.src), plan = e.plans?.find(x => x.code === code)
-  if (plan) { applyPlan(p, plan, headerOf(e)); return blocks(kids(p.body), s.images) }
+  if (plan) { applyPlan(p, plan, headerOf(e, s)); return blocks(kids(p.body), s.images) }
   for (const q of p.questions) q.blocks[0].setAttribute('fq', q.id)
   markOriginAnswers(p, e.keyFix)
   return blocks(kids(p.body), s.images)
@@ -66,13 +83,13 @@ export function examHtml(e: Exam, s: DocState, code: string): string {
 
 /** Xuất file Word đề gốc đã chuẩn hoá công thức OMML. */
 export function exportOrigin(e: Exam, s: DocState, markKey = true): Promise<Uint8Array> {
-  return buildOriginDocx(s.src, { header: headerOf(e), keyFix: e.keyFix, markKey })
+  return buildOriginDocx(s.src, { header: headerOf(e, s), keyFix: e.keyFix, markKey })
 }
 
 const qrPng = async (text: string) => { const u = await QRCode.toDataURL(text, { errorCorrectionLevel: 'L', margin: 3, width: 900 }); return u.split(',')[1] }
 export async function packZip(e: Exam, s: DocState | null, sheetPdf: Uint8Array | null, step: (done: number, all: number) => void): Promise<Uint8Array> {
   const z = new JSZip(), codes = Object.keys(e.codes), all = codes.length + 2; let n = 0
-  if (s && e.plans) for (const pl of e.plans) { z.file(`${t('zip.exams')}/${t('code')} ${pl.code}.docx`, await buildDocx(s.src, pl, headerOf(e))); step(++n, all); await new Promise(r => setTimeout(r)) }
+  if (s && e.plans) for (const pl of e.plans) { z.file(`${t('zip.exams')}/${t('code')} ${pl.code}.docx`, await buildDocx(s.src, pl, headerOf(e, s))); step(++n, all); await new Promise(r => setTimeout(r)) }
   if (sheetPdf) z.file(`${t('zip.sheet')}.pdf`, sheetPdf)
   const b = { codes: e.codes, maps: e.maps, origin: e.origin }, dir = t('zip.keys')
   z.file(`${dir}/${t('zip.keyFile')}.xlsx`, await writeXlsx(answerSheets(b))); step(++n, all)

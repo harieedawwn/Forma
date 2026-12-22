@@ -20,7 +20,7 @@ export function Home() {
     <section class={`drop${d.over ? ' over' : ''}`} {...d.props}>
       <div class="drop-mark"><Mark size={54} /></div>
       <h1><span class="mouse-only">{t('home.drop')}</span><span class="touch-only">{t('home.start')}</span></h1>
-      <Btn kind="main" class="hero" busy={busy} icon={<FileUp size={22} />} onClick={() => pickFile('.docx,.forma', false, take)}>{t('home.pick')}</Btn>
+      <Btn kind="main" class="hero" busy={busy} icon={<FileUp size={22} />} onClick={() => pickFile('.docx,.pdf,.forma', false, take)}>{t('home.pick')}</Btn>
       <div class="drop-more"><Btn icon={<BookOpen size={18} />} onClick={() => go('/kho')}>{t('bank.fromBank')}</Btn><Btn icon={<ListChecks size={18} />} onClick={only}>{t('home.gradeOnly')}</Btn><Btn icon={<QrCode size={18} />} onClick={() => { dialog.value = 'receive' }}>{t('home.receive')}</Btn><Btn icon={<FileText size={18} />} onClick={sample}>{t('home.sample')}</Btn></div>
     </section>
     {list.length > 0 && <section class="exams"><ul>{list.map(e => { const n = Object.keys(e.codes).length; return <li key={e.id}><a href={`#/e/${e.id}/${n && !e.docName ? 'cham' : 'de'}`}><b>{e.name}</b><small>{new Date(e.at).toLocaleDateString('vi-VN')}{n > 0 && `, ${t('n.codes', { n })}`}{e.struct.n1 + e.struct.n2 + e.struct.n3 > 0 && `, ${t('n.questions', { n: e.struct.n1 + e.struct.n2 + e.struct.n3 })}`}</small></a><Danger icon={<Trash2 size={17} />} ask={t('sure')} onDo={() => removeExam(e.id)} /></li> })}</ul></section>}

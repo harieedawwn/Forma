@@ -33,6 +33,8 @@ export interface PlanData { code: string; order: number[]; perms: Record<string,
 
 export interface Exam {
   id: string; name: string; subject: string; minutes: number; at: number
+  org?: string
+  examType?: string
   struct: Struct; score: ScoreRule
   codes: Record<string, Key>
   maps?: Record<string, CodeMap>
