@@ -4,13 +4,13 @@ import JSZip from 'jszip'
 import QRCode from 'qrcode'
 import type { Exam } from '../core/types'
 import { openDocx, parseExam, type Parsed, type Source } from '../core/docx'
-import { keyOf, makePlans, originKey, planKey } from '../core/shuffle'
-import { applyPlan, buildDocx, lacksHeader, type HeaderInfo } from '../core/build'
+import { makePlans, originKey, planKey } from '../core/shuffle'
+import { applyPlan, buildDocx, buildOriginDocx, lacksHeader, markOriginAnswers, type HeaderInfo } from '../core/build'
 import { blocks, loadImages, type Images } from '../core/html'
 import { answerSheets, ax2Qr, type5Qr } from '../core/answers'
 import { writeXlsx } from '../core/xlsx'
 import { autoScore } from '../core/score'
-import { kids, mk, child } from '../core/xml'
+import { kids } from '../core/xml'
 import { hash } from '../core/rng'
 import { settings, exams, newExam, saveExam } from './state'
 import { db } from './db'
@@ -59,11 +59,14 @@ const headerOf = (e: Exam): HeaderInfo | undefined => e.opts.header ? { school: 
 export function examHtml(e: Exam, s: DocState, code: string): string {
   const p = parseExam(s.src), plan = e.plans?.find(x => x.code === code)
   if (plan) { applyPlan(p, plan, headerOf(e)); return blocks(kids(p.body), s.images) }
-  for (const q of p.questions) {
-    q.blocks[0].setAttribute('fq', q.id); const a = keyOf(q, e.keyFix)
-    q.slots.forEach((sl, i) => { if (q.type === 'mc' ? a === 'ABCDEF'[i] : a[i] === 'Đ') sl.label.forEach(r => { if (r.localName !== 'r') return; let pr = child(r, 'rPr'); if (!pr) { pr = mk(p.doc, 'rPr'); r.insertBefore(pr, r.firstChild) } child(pr, 'color')?.remove(); pr.appendChild(mk(p.doc, 'color', { val: '0B7A4B' })); pr.appendChild(mk(p.doc, 'u', { val: 'single' })) }) })
-  }
+  for (const q of p.questions) q.blocks[0].setAttribute('fq', q.id)
+  markOriginAnswers(p, e.keyFix)
   return blocks(kids(p.body), s.images)
+}
+
+/** Xuất file Word đề gốc đã chuẩn hoá công thức OMML. */
+export function exportOrigin(e: Exam, s: DocState, markKey = true): Promise<Uint8Array> {
+  return buildOriginDocx(s.src, { header: headerOf(e), keyFix: e.keyFix, markKey })
 }
 
 const qrPng = async (text: string) => { const u = await QRCode.toDataURL(text, { errorCorrectionLevel: 'L', margin: 3, width: 900 }); return u.split(',')[1] }

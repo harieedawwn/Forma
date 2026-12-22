@@ -15,9 +15,11 @@ function circles(src: Gray): C[] {
     let a = 1e9, b = 1e9, c = 1e9, d = 1e9; for (let k = 0; k < N; k++) { const v = buf[k]; if (v < a) { d = c; c = b; b = a; a = v } else if (v < b) { d = c; c = b; b = v } else if (v < c) { d = c; c = v } else if (v < d) d = v }
     return d
   }
-  const scan = (r: number, step: number) => {
-    const on = ringAt(r), inn = ringAt(r * 0.68), out = ringAt(r * 1.34), m = Math.ceil(r * 1.4) + 1, S = new Float32Array(w * h), c: { x: number; y: number; s: number }[] = []
-    for (let y = m; y < h - m; y += step) for (let x = m; x < w - m; x += step) { const i = y * w + x; if (Math.min(g[i + inn[0]], g[i + out[0]]) - g[i + on[0]] < 3 && Math.min(g[i + inn[4]], g[i + out[4]]) - g[i + on[4]] < 3 && Math.min(g[i + inn[8]], g[i + out[8]]) - g[i + on[8]] < 3) continue; const s = score(i, on, inn, out); if (s > 4) c.push({ x, y, s }), S[i] = s }
+  const scan = (r: number, step: number, x0 = 0, y0 = 0, x1 = w, y1 = h) => {
+    const on = ringAt(r), inn = ringAt(r * 0.68), out = ringAt(r * 1.34), m = Math.ceil(r * 1.4) + 1
+    const sx = Math.max(m, x0), sy = Math.max(m, y0), ex = Math.min(w - m, x1), ey = Math.min(h - m, y1)
+    const c: { x: number; y: number; s: number }[] = []
+    for (let y = sy; y < ey; y += step) for (let x = sx; x < ex; x += step) { const i = y * w + x; if (Math.min(g[i + inn[0]], g[i + out[0]]) - g[i + on[0]] < 3 && Math.min(g[i + inn[4]], g[i + out[4]]) - g[i + on[4]] < 3 && Math.min(g[i + inn[8]], g[i + out[8]]) - g[i + on[8]] < 3) continue; const s = score(i, on, inn, out); if (s > 4) c.push({ x, y, s }) }
     c.sort((a, b) => b.s - a.s); const keep: typeof c = [], used = new Uint8Array(w * h), R = Math.round(r * 1.2)
     for (const p of c) { if (used[p.y * w + p.x]) continue; keep.push(p); for (let v = -R; v <= R; v++) for (let u = -R; u <= R; u++) { const q = (p.y + v) * w + p.x + u; if (q >= 0 && q < used.length) used[q] = 1 } }
     return keep
@@ -26,36 +28,100 @@ function circles(src: Gray): C[] {
   for (let r = w * 0.0065; r < w * 0.0135; r += w * 0.0006) { const k = scan(r, 1), t = k.slice(0, 400).reduce((a, c) => a + Math.min(c.s, 60), 0); if (t > best) { best = t; br = r } }
   if (!br) return []
   const k = scan(br, 1), top = k.slice(0, Math.max(10, k.length >> 2)), th = Math.max(5, (top[top.length >> 1]?.s ?? 0) * 0.3)
-  return k.filter(c => c.s > th).map(c => ({ x: c.x, y: c.y, d: br * 2 }))
+  let out: C[] = k.filter(c => c.s > th).map(c => ({ x: c.x, y: c.y, d: br * 2 }))
+
+  // Vùng SBD / Mã đề góc trên phải đôi khi có ô tròn nhỏ hơn phần câu hỏi
+  const rx0 = Math.floor(w * 0.45), ry1 = Math.floor(h * 0.36)
+  const inRoi = (p: { x: number; y: number }) => p.x >= rx0 && p.y < ry1
+  const roiBase = k.filter(c => inRoi(c) && c.s > th).slice(0, 160).reduce((a, c) => a + Math.min(c.s, 60), 0)
+  let hBest = 0, hr = 0, hk: { x: number; y: number; s: number }[] = []
+  for (let r = Math.max(w * 0.0048, br * 0.72); r < br * 0.94; r += w * 0.0005) {
+    const c = scan(r, 1, rx0, 0, w, ry1), t = c.slice(0, 160).reduce((a, p) => a + Math.min(p.s, 60), 0)
+    if (t > hBest) { hBest = t; hr = r; hk = c }
+  }
+  if (hr && hk.length >= 18 && (hBest > roiBase * 1.12 || (out.filter(inRoi).length < 30 && hBest > 150))) {
+    const hTop = hk.slice(0, Math.max(8, hk.length >> 2)), hTh = Math.max(4.5, Math.min(th * 0.85, (hTop[hTop.length >> 1]?.s ?? 0) * 0.28))
+    const extra = hk.filter(c => c.s > hTh).map(c => ({ x: c.x, y: c.y, d: hr * 2 }))
+    if (extra.length > out.filter(inRoi).length || hBest > roiBase * 1.12) out = [...out.filter(c => !inRoi(c)), ...extra]
+  }
+  return out
 }
 const uniq = (v: number[], tol: number) => { const s = v.slice().sort((a, b) => a - b), o: number[][] = []; for (const x of s) { const l = o[o.length - 1]; if (l && x - l[l.length - 1] < tol) l.push(x); else o.push([x]) } return o.map(g => ({ v: g.reduce((a, b) => a + b, 0) / g.length, n: g.length })) }
+const uniform = (v: number[]) => {
+  if (v.length < 3) return false
+  const gs = v.slice(1).map((x, i) => x - v[i]), md = gs.slice().sort((a, b) => a - b)[gs.length >> 1]
+  return md > 0 && gs.every(x => x > md * 0.78 && x < md * 1.25)
+}
+function rowRingScore(src: Gray, xs: number[], y: number, r: number): number {
+  const { w, h, d } = src, m = Math.ceil(r * 1.4) + 1
+  if (y < m || y >= h - m) return -1e9
+  const N = 12
+  let sum = 0
+  for (const x of xs) {
+    if (x < m || x >= w - m) return -1e9
+    let s = 0
+    for (let k = 0; k < N; k++) {
+      const ca = Math.cos(k * 2 * Math.PI / N), sa = Math.sin(k * 2 * Math.PI / N)
+      const on = d[Math.round(y + sa * r) * w + Math.round(x + ca * r)]
+      const inn = d[Math.round(y + sa * r * 0.65) * w + Math.round(x + ca * r * 0.65)]
+      const out = d[Math.round(y + sa * r * 1.35) * w + Math.round(x + ca * r * 1.35)]
+      s += Math.min(inn, out) - on
+    }
+    sum += s / N
+  }
+  return sum / Math.max(1, xs.length)
+}
 
 export function detect(g: Gray): { zones: Zone[]; r: number; marks: [number, number][] } {
   const cs = circles(g), d = cs.length ? cs[cs.length >> 1].d : 0, seen = new Set<C>(), groups: C[][] = []
-  // nối các ô gần nhau: ngang dưới 2,9 lần đường kính, dọc dưới 2,2 lần
-  for (const c of cs) { if (seen.has(c)) continue; const q = [c], grp: C[] = []; seen.add(c); while (q.length) { const a = q.pop()!; grp.push(a); for (const b of cs) if (!seen.has(b)) { const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y); if ((dy < d * 0.35 && dx < d * 3.7) || (dx < d * 0.35 && dy < d * 2.2)) { seen.add(b); q.push(b) } } } if (grp.length >= 6) groups.push(grp) }
-  type G = { xs: number[]; ys: number[] }
+  // nối các ô gần nhau: ngang dưới 3,7 lần đường kính, dọc dưới 2,3 lần
+  for (const c of cs) { if (seen.has(c)) continue; const q = [c], grp: C[] = []; seen.add(c); while (q.length) { const a = q.pop()!; grp.push(a); for (const b of cs) if (!seen.has(b)) { const dm = (a.d + b.d) * 0.5, dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y); if (Math.max(a.d, b.d) <= Math.min(a.d, b.d) * 1.45 && ((dy < dm * 0.38 && dx < dm * 3.7) || (dx < dm * 0.38 && dy < dm * 2.3))) { seen.add(b); q.push(b) } } } if (grp.length >= 6) groups.push(grp) }
+  type G = { xs: number[]; ys: number[]; d: number }
   const grids: G[] = []
   const split = (grp: C[]) => {
+    if (grp.length < 6) return
+    const gd = grp.map(c => c.d).sort((a, b) => a - b)[grp.length >> 1]
     const need = (a: { v: number; n: number }[], m: number) => a.filter(x => x.n >= m).map(x => x.v)
-    const xs = need(uniq(grp.map(c => c.x), d * 0.5), 3), ys = need(uniq(grp.map(c => c.y), d * 0.5), 1); if (xs.length < 2 || ys.length < 3) return
+    const xs = need(uniq(grp.map(c => c.x), gd * 0.5), 3), ys = need(uniq(grp.map(c => c.y), gd * 0.5), 1); if (xs.length < 2 || ys.length < 3) return
     const cut = (v: number[]) => { const gs = v.slice(1).map((x, i) => x - v[i]), mn = Math.min(...gs); const i = gs.findIndex(x => x > mn * 1.45); return i < 0 ? null : (v[i] + v[i + 1]) / 2 }
     const cx = cut(xs); if (cx !== null) { split(grp.filter(c => c.x < cx)); split(grp.filter(c => c.x > cx)); return }
     const cy = cut(ys); if (cy !== null) { split(grp.filter(c => c.y < cy)); split(grp.filter(c => c.y > cy)); return }
     // cột số thứ tự in sẵn trong vòng tròn nằm lệch hơn một chút: không phải ô tô
-    if (ys.length === 10 && xs.length > 3) { const gs = xs.slice(1).map((x, i) => x - xs[i]), md = gs.slice().sort((a, b) => a - b)[gs.length >> 1]; if (gs[0] > md * 1.08) xs.shift(); if (gs[gs.length - 1] > md * 1.08) xs.pop() }
+    if ((ys.length === 9 || ys.length === 10) && xs.length > 3) { const gs = xs.slice(1).map((x, i) => x - xs[i]), md = gs.slice().sort((a, b) => a - b)[gs.length >> 1]; if (gs[0] > md * 1.08) xs.shift(); if (gs[gs.length - 1] > md * 1.08) xs.pop() }
     // dấu trừ chỉ có một ô nên hay bị rơi ra: bù lại hàng đầu
     if (ys.length === 11 && xs.length === 4) ys.unshift(2 * ys[0] - ys[1])
-    grids.push({ xs, ys })
+    grids.push({ xs, ys, d: gd })
   }
   groups.forEach(split)
   const W = g.w, H = g.h, out: Zone[] = []
   const add = (name: string, type: Zone['type'], role: Zone['role'], from: number, xs: number[], ys: number[]) => { const sx = (xs[xs.length - 1] - xs[0]) / (xs.length - 1), sy = (ys[ys.length - 1] - ys[0]) / (ys.length - 1); out.push({ name, type, role, from, x: (xs[0] - sx / 2) / W, y: (ys[0] - sy / 2) / H, w: sx * xs.length / W, h: sy * ys.length / H, rows: ys.length, cols: xs.length }) }
-  const byPos = (a: G, b: G) => Math.abs(a.ys[0] - b.ys[0]) > d * 3 ? a.ys[0] - b.ys[0] : a.xs[0] - b.xs[0]
-  const ids = grids.filter(z => z.ys.length === 10 && z.xs.length >= 5).sort(byPos), sbd = ids[0]
-  if (sbd) add('Số báo danh', 'digits', 'sbd', 0, sbd.xs, sbd.ys)
-  const code = grids.filter(z => z !== sbd && z.ys.length === 10 && z.xs.length <= 6 && sbd && Math.abs(z.ys[0] - sbd.ys[0]) < d * 1.5).sort(byPos)[0]
-  if (code) add('Mã đề', 'digits', 'code', 0, code.xs, code.ys)
+  const byPos = (a: G, b: G) => Math.abs(a.ys[0] - b.ys[0]) > Math.max(d, a.d, b.d) * 3 ? a.ys[0] - b.ys[0] : a.xs[0] - b.xs[0]
+  const isDigitRows = (z: G) => z.ys.length === 10 || (z.ys.length === 9 && uniform(z.ys))
+  const inHeader = (z: G) => z.ys[0] < H * 0.30 && z.xs[0] > W * 0.42
+  const fixDigitRows = (z: G, ref?: G): number[] => {
+    if (z.ys.length === 10) return z.ys
+    const sy = (z.ys[z.ys.length - 1] - z.ys[0]) / (z.ys.length - 1)
+    const yTop = z.ys[0] - sy, yBot = z.ys[z.ys.length - 1] + sy
+    if (ref && ref.ys.length === 10) {
+      if (Math.abs(z.ys[0] - ref.ys[0]) < sy * 0.45 && yBot < H - z.d * 0.4) return [...z.ys, yBot]
+      if (Math.abs(z.ys[z.ys.length - 1] - ref.ys[ref.ys.length - 1]) < sy * 0.45 && yTop > z.d * 0.4) return [yTop, ...z.ys]
+    }
+    const sTop = rowRingScore(g, z.xs, yTop, z.d * 0.5), sBot = rowRingScore(g, z.xs, yBot, z.d * 0.5)
+    return sBot > sTop ? [...z.ys, yBot] : [yTop, ...z.ys]
+  }
+
+  const headerIds = grids.filter(z => isDigitRows(z) && inHeader(z) && z.xs.length >= 2 && z.xs.length <= 10).sort(byPos)
+  const wideIds = grids.filter(z => isDigitRows(z) && z.xs.length >= 5 && z.xs.length <= 10).sort(byPos)
+  const sbd = headerIds.find(z => z.xs.length >= 5) ?? (headerIds.length >= 2 ? headerIds[0] : wideIds[0])
+  const code = (sbd
+    ? grids.filter(z => z !== sbd && isDigitRows(z) && z.xs.length >= 2 && z.xs.length <= 6 && Math.abs(z.ys[0] - sbd.ys[0]) < Math.max(d, sbd.d, z.d) * 3).sort(byPos)[0]
+    : undefined)
+    ?? headerIds.filter(z => z !== sbd && z.xs.length >= 2 && z.xs.length <= 6 && z.xs[0] > W * 0.55).sort((a, b) => b.xs[0] - a.xs[0])[0]
+  const sbdYs = sbd ? fixDigitRows(sbd, code?.ys.length === 10 ? code : undefined) : null
+  const codeYs = code ? fixDigitRows(code, sbd?.ys.length === 10 ? sbd : undefined) : null
+  if (sbd && sbdYs) add('Số báo danh', 'digits', 'sbd', 0, sbd.xs, sbdYs)
+  if (code && codeYs) add('Mã đề', 'digits', 'code', 0, code.xs, codeYs)
+
   const rest = grids.filter(z => z !== sbd && z !== code).sort(byPos); let n1 = 0, n2 = 0, n3 = 0
   for (const z of rest) {
     if (z.ys.length === 4 && z.xs.length % 2 === 0 && z.xs.length <= 8) for (let i = 0; i < z.xs.length; i += 2) { add(`P2: ${n2 + 1}`, 'yesno', 'p2', n2, z.xs.slice(i, i + 2), z.ys); n2++ }

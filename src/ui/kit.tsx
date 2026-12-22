@@ -9,18 +9,21 @@ export const Btn = ({ kind = 'plain', icon, busy, children, class: c, ...p }: Bt
 
 export function Field({ label, children, wide }: { label: string; children: ComponentChildren; wide?: boolean }) { return <label class={`field${wide ? ' wide' : ''}`}><span>{label}</span>{children}</label> }
 
-/** Ô chữ: gõ thoải mái, chỉ ghi khi rời ô hoặc Enter. */
+/** Ô chữ: gõ thoải mái, chỉ ghi khi rời ô hoặc Enter; luôn đồng bộ lại về giá trị chuẩn. */
 export function Text({ value, onSave, ...p }: { value: string; onSave: (v: string) => void } & Record<string, any>) {
-  const [v, set] = useState(value), focus = useRef(false)
-  useEffect(() => { if (!focus.current) set(value) }, [value])
-  return <input type="text" autocomplete="off" {...p} value={v} onFocus={() => { focus.current = true }} onInput={e => set(e.currentTarget.value)} onBlur={() => { focus.current = false; if (v !== value) onSave(v) }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} />
+  const [draft, setDraft] = useState<string | null>(null)
+  return <input type="text" autocomplete="off" {...p} value={draft ?? value}
+    onFocus={e => setDraft(e.currentTarget.value)}
+    onInput={e => setDraft(e.currentTarget.value)}
+    onBlur={e => { const s = e.currentTarget.value; setDraft(null); if (e.currentTarget.value !== value) e.currentTarget.value = value; if (s !== value) onSave(s) }}
+    onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} />
 }
-export function Num({ value, onSave, ...p }: { value: number; onSave: (v: number) => void } & Record<string, any>) {
-  return <Text inputMode="decimal" {...p} value={String(value).replace('.', ',')} onSave={s => { const n = parseFloat(s.replace(',', '.')); if (isFinite(n) && n >= 0) onSave(n) }} />
+export function Num({ value, min = 0, max = Infinity, onSave, ...p }: { value: number; min?: number; max?: number; onSave: (v: number) => void } & Record<string, any>) {
+  return <Text inputMode="decimal" {...p} value={String(value).replace('.', ',')} onSave={s => { const clean = s.trim().replace(',', '.'); if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(clean)) { const n = parseFloat(clean); if (isFinite(n)) onSave(Math.max(min, Math.min(max, n))) } }} />
 }
 export function Stepper({ value, min, max, onChange, label }: { value: number; min: number; max: number; onChange: (n: number) => void; label: string }) {
   const c = (n: number) => onChange(Math.max(min, Math.min(max, n)))
-  return <div class="stepper"><button type="button" aria-label={t('less')} disabled={value <= min} onClick={() => c(value - 1)}><Minus size={16} /></button><Text aria-label={label} inputMode="numeric" value={String(value)} onSave={s => { const n = parseInt(s, 10); if (!isNaN(n)) c(n) }} /><button type="button" aria-label={t('more')} disabled={value >= max} onClick={() => c(value + 1)}><Plus size={16} /></button></div>
+  return <div class="stepper"><button type="button" aria-label={t('less')} disabled={value <= min} onClick={() => c(value - 1)}><Minus size={16} /></button><Text aria-label={label} inputMode="numeric" value={String(value)} onSave={s => { const clean = s.trim(); if (/^[+-]?\d+$/.test(clean)) c(parseInt(clean, 10)) }} /><button type="button" aria-label={t('more')} disabled={value >= max} onClick={() => c(value + 1)}><Plus size={16} /></button></div>
 }
 export const Switch = ({ on, onChange, children, disabled }: { on: boolean; onChange: (v: boolean) => void; children: ComponentChildren; disabled?: boolean }) =>
   <label class="switch"><span>{children}</span><input type="checkbox" role="switch" checked={on} disabled={disabled} onChange={e => onChange(e.currentTarget.checked)} /><i /></label>

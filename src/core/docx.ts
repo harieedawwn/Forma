@@ -1,5 +1,6 @@
 import JSZip from 'jszip'
 import { child, isW, kids, mk, parseXml, W, wval } from './xml'
+import { convertMathInDoc } from './math'
 
 export type QType = 'mc' | 'tf' | 'sa' | 'essay'
 export interface Slot { label: Element[]; content: Element[]; extra: Element[]; para: Element; after: Element | null }
@@ -15,7 +16,7 @@ export type Warn = 'noAnswer' | 'manyAnswers' | 'fewOptions' | 'longAnswer' | 'a
 /** Đoạn câu hỏi được trộn cùng nhau. mode: bit 1 = trộn câu, bit 2 = trộn đáp án */
 export interface Segment { mode: number; questions: Question[] }
 export interface Parsed { doc: Document; body: Element; segs: Segment[]; questions: Question[]; head: Element[]; drop: Element[] }
-export interface Source { zip: JSZip; xml: string; numbering?: string }
+export interface Source { zip: JSZip; xml: string; numbering?: string; embeddings?: Map<string, Uint8Array> }
 
 const Q_RE = /^\s*(?:C(?:â|a\u0302)u|Question|B(?:à|a\u0300)i)\s*(\d+)\s*(?:[.:)]|(?=\(|\[)|\s*$)/i
 const PART_RE = /^\s*PH(?:Ầ|A\u0302\u0300|ầ|a\u0302\u0300)N\s+(IV|III|II|I|[1-4])(?![\p{L}\d])/iu
@@ -30,14 +31,28 @@ export async function openDocx(data: ArrayBuffer | Uint8Array): Promise<Source> 
   const zip = await JSZip.loadAsync(data)
   const f = zip.file('word/document.xml')
   if (!f) throw new Error('notDocx')
-  return { zip, xml: await f.async('string'), numbering: await zip.file('word/numbering.xml')?.async('string') }
+  const embeddings = new Map<string, Uint8Array>()
+  const relFile = zip.file('word/_rels/document.xml.rels')
+  if (relFile) {
+    try {
+      const rels = Array.from(parseXml(await relFile.async('string')).getElementsByTagNameNS('*', 'Relationship'))
+      for (const r of rels) {
+        const type = r.getAttribute('Type') ?? '', target = r.getAttribute('Target') ?? '', id = r.getAttribute('Id') ?? ''
+        if (!id || (!/\/oleObject$/i.test(type) && !/embeddings\/oleObject/i.test(target))) continue
+        const path = target.startsWith('/') ? target.slice(1) : 'word/' + target.replace(/^\.\//, '')
+        const bin = zip.file(path)
+        if (bin) embeddings.set(id, await bin.async('uint8array'))
+      }
+    } catch { /* bỏ qua nếu tệp rels không chuẩn */ }
+  }
+  return { zip, xml: await f.async('string'), numbering: await zip.file('word/numbering.xml')?.async('string'), embeddings: embeddings.size ? embeddings : undefined }
 }
 
 /* ---------- chuẩn hoá ---------- */
 const unwrap = (e: Element, from: Element = e) => { while (from.firstChild) e.parentNode!.insertBefore(from.firstChild, e); e.remove() }
 
 /** Bỏ dấu vết soạn thảo, tách mỗi run chỉ còn một mẩu nội dung để cắt ghép không mất định dạng. */
-export function normalise(doc: Document, numbering?: string) {
+export function normalise(doc: Document, numbering?: string, embeddings?: Map<string, Uint8Array>) {
   const all = (n: string) => Array.from(doc.getElementsByTagNameNS(W, n))
   for (const n of ['proofErr', 'bookmarkStart', 'bookmarkEnd', 'lastRenderedPageBreak', 'del', 'moveFrom', 'commentRangeStart', 'commentRangeEnd', 'commentReference', 'permStart', 'permEnd']) all(n).forEach(e => e.remove())
   for (const n of ['rPrChange', 'pPrChange', 'sectPrChange', 'tblPrChange', 'tcPrChange', 'trPrChange']) all(n).forEach(e => e.remove())
@@ -53,6 +68,7 @@ export function normalise(doc: Document, numbering?: string) {
       at.parentNode!.insertBefore(n, at.nextSibling); at = n
     }
   }
+  convertMathInDoc(doc, embeddings)
 }
 
 /** "Câu 1.", "A." do Word tự đánh số được đổi thành chữ thật để không đảo nhầm. */
@@ -229,7 +245,7 @@ const NUM_RE = /^-?\d+(?:,\d+)?$/
 
 /** Đọc cấu trúc đề. Hàm chạy tất định: cùng XML cho cùng kết quả, nên mỗi mã đề chỉ cần đọc lại bản sao. */
 export function parseExam(src: Source): Parsed {
-  const doc = parseXml(src.xml); normalise(doc, src.numbering)
+  const doc = parseXml(src.xml); normalise(doc, src.numbering, src.embeddings)
   const body = child(doc.documentElement, 'body')!
   const out: Parsed = { doc, body, segs: [], questions: [], head: [], drop: [] }
   let part = 0, seg: Segment = { mode: 3, questions: [] }, cur: Question | null = null, ended = false, mode = 3

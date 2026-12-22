@@ -2,14 +2,22 @@ import { batch, computed, effect, signal } from '@preact/signals'
 import type { ClassRoom, Exam, Paper, Template } from '../core/types'
 import builtins from '../core/templates.json'
 import { autoScore } from '../core/score'
+import { applyPreset, PRESETS } from '../core/presets'
 import { formaTemplate } from '../core/sheet'
 import { uid } from '../core/rng'
 import { db } from './db'
 import { t } from '../i18n'
 
 export interface Settings { school: string; theme: 'auto' | 'light' | 'dark'; size: number; strict: number; sound: boolean; auto: boolean; fsAsk: boolean }
-const DEF: Settings = { school: 'THPT Trần Quốc Toản', theme: 'auto', size: 100, strict: 0.5, sound: true, auto: true, fsAsk: true }
-const load = (): Settings => { try { return { ...DEF, ...JSON.parse(localStorage.getItem('forma') ?? '{}') } } catch { return DEF } }
+const OLD_SCHOOL = 'THPT Trần Quốc Toản'
+const DEF: Settings = { school: 'THPT TRẦN QUỐC TOẢN — ĐỒNG THÁP', theme: 'auto', size: 100, strict: 0.5, sound: true, auto: true, fsAsk: true }
+const load = (): Settings => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('forma') ?? '{}')
+    if (saved && saved.school === OLD_SCHOOL) saved.school = DEF.school
+    return { ...DEF, ...saved }
+  } catch { return DEF }
+}
 export const settings = signal<Settings>(load())
 export const setSettings = (p: Partial<Settings>) => { settings.value = { ...settings.value, ...p } }
 effect(() => {
@@ -56,6 +64,10 @@ export function saveExam(e: Exam) {
 /** ghi ngay những gì đang chờ khi app bị ẩn */
 addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') for (const [id, h] of timers) { clearTimeout(h); timers.delete(id); const e = exams.value.find(x => x.id === id); if (e) db.put('exams', id, e).catch(() => {}) } })
 export const patchExam = (p: Partial<Exam>) => { const e = exam.value; if (e) saveExam({ ...e, ...p }) }
+export const applyExamPreset = (presetId: string) => {
+  const e = exam.value, p = PRESETS.find(x => x.id === presetId)
+  if (e && p) saveExam(applyPreset(e, p))
+}
 export function newExam(name: string): Exam {
   const struct = { n1: 12, n2: 4, n3: 6 }
   return { id: uid(), name, subject: '', minutes: 50, at: Date.now(), struct, score: autoScore(struct), codes: {}, sheet: 'auto', sbdDigits: 6, codeDigits: 4, opts: { count: 4, start: '1201', questions: true, options: true, lockQ: [], lockO: [], header: true } }

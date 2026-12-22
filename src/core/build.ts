@@ -1,6 +1,6 @@
 import JSZip from 'jszip'
 import { atoms, atomText, paraText, parseExam, type Parsed, type Source } from './docx'
-import type { Plan } from './shuffle'
+import { keyOf, type Plan } from './shuffle'
 import { child, esc, isW, kids, mk, parseXml, W, xmlString } from './xml'
 
 export interface HeaderInfo { school: string; exam: string; subject: string; minutes: number }
@@ -72,12 +72,30 @@ function fillCodeIn(b: Element, code: string) {
 function headerBlock(doc: Document, h: HeaderInfo, code: string): Element {
   const cell = (w: number, lines: [string, boolean][]) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/></w:tcPr>${lines.map(([t, b]) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="264" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>${b ? '<w:b/>' : ''}<w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">${esc(t)}</w:t></w:r></w:p>`).join('')}</w:tc>`
   const info = [h.subject && `Môn: ${h.subject}`, h.minutes && `Thời gian: ${h.minutes} phút`].filter(Boolean).join('   ')
-  const x = parseXml(`<w:tbl xmlns:w="${W}"><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4300"/><w:gridCol w:w="5900"/></w:tblGrid><w:tr>${cell(4300, [[h.school.toUpperCase() || ' ', true], [`Mã đề ${code}`, true]])}${cell(5900, [[h.exam.toUpperCase(), true], [info || ' ', false]])}</w:tr><w:tr>${`<w:tc><w:tcPr><w:tcW w:w="10200" w:type="dxa"/><w:gridSpan w:val="2"/></w:tcPr><w:p><w:pPr><w:spacing w:before="120" w:after="120"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/></w:rPr><w:t>Họ và tên: ............................................................  Lớp: ................  SBD: ................</w:t></w:r></w:p></w:tc>`}</w:tr></w:tbl>`)
+  const x = parseXml(`<w:tbl xmlns:w="${W}"><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4300"/><w:gridCol w:w="5900"/></w:tblGrid><w:tr>${cell(4300, [[h.school.toUpperCase() || ' ', true], [code ? `Mã đề ${code}` : 'Đề gốc', true]])}${cell(5900, [[h.exam.toUpperCase(), true], [info || ' ', false]])}</w:tr><w:tr>${`<w:tc><w:tcPr><w:tcW w:w="10200" w:type="dxa"/><w:gridSpan w:val="2"/></w:tcPr><w:p><w:pPr><w:spacing w:before="120" w:after="120"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/></w:rPr><w:t>Họ và tên: ............................................................  Lớp: ................  SBD: ................</w:t></w:r></w:p></w:tc>`}</w:tr></w:tbl>`)
   return doc.importNode(x.documentElement, true)
 }
 
 /** Đề chưa có phần tiêu đề thì app tự thêm. */
 export const lacksHeader = (p: Parsed) => !p.head.some(b => b.localName === 'tbl' || (isW(b, 'p') && paraText(b).trim()))
+
+/** Đánh dấu đáp án đúng trên đề gốc bằng gạch chân màu xanh. */
+export function markOriginAnswers(p: Parsed, keyFix?: Record<string, string>) {
+  for (const q of p.questions) {
+    const a = keyOf(q, keyFix)
+    q.slots.forEach((sl, i) => {
+      if (q.type === 'mc' ? a === 'ABCDEF'[i] : a[i] === 'Đ') {
+        sl.label.forEach(r => {
+          if (r.localName !== 'r') return
+          let pr = child(r, 'rPr')
+          if (!pr) { pr = mk(p.doc, 'rPr'); r.insertBefore(pr, r.firstChild) }
+          child(pr, 'color')?.remove(); pr.appendChild(mk(p.doc, 'color', { val: '0B7A4B' }))
+          child(pr, 'u')?.remove(); pr.appendChild(mk(p.doc, 'u', { val: 'single' }))
+        })
+      }
+    })
+  }
+}
 
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 export async function buildDocx(src: Source, plan: Plan, header?: HeaderInfo): Promise<Uint8Array> {
@@ -91,6 +109,16 @@ export async function buildDocx(src: Source, plan: Plan, header?: HeaderInfo): P
     if (/footer/.test(f)) footed = true
   }
   if (!footed) await addFooter(p, z, src, plan.code)
+  z.file('word/document.xml', xmlString(p.doc))
+  return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
+}
+/** Xuất đề gốc đã chuẩn hoá (công thức thống nhất OMML), tuỳ chọn giữ dấu đáp án. */
+export async function buildOriginDocx(src: Source, opts?: { header?: HeaderInfo; keyFix?: Record<string, string>; markKey?: boolean }): Promise<Uint8Array> {
+  const p = parseExam(src)
+  if (opts?.markKey !== false) markOriginAnswers(p, opts?.keyFix)
+  if (opts?.header) p.body.insertBefore(headerBlock(p.doc, opts.header, ''), p.body.firstChild)
+  const z = new JSZip()
+  await Promise.all(Object.values(src.zip.files).filter(f => !f.dir && f.name !== 'word/document.xml').map(async f => { z.file(f.name, await f.async('uint8array')) }))
   z.file('word/document.xml', xmlString(p.doc))
   return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
 }
