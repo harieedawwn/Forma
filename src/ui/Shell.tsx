@@ -1,0 +1,47 @@
+import { useEffect, useState } from 'preact/hooks'
+import { ArrowLeft, Camera, ChartColumn, FileText, Maximize, Minimize, Settings as Gear, Smartphone, SquareCheck, X } from 'lucide-preact'
+import { dialog, exam, go, page, ready, settings, toasts, type Step } from '../store/state'
+import { isApp } from '../core/platform'
+import { t } from '../i18n'
+import { Btn, Mark } from './kit'
+import { Home } from './Home'
+import { Classes } from './Classes'
+import { Sheets } from './Sheets'
+import { TabDe } from './TabDe'
+import { TabPhieu } from './TabPhieu'
+import { review, Review, TabCham } from './TabCham'
+import { TabDiem } from './TabDiem'
+import { ReceiveDialog, SendDialog } from './Qr'
+import { Settings, update } from './Settings'
+
+const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || (navigator as any).standalone === true
+export const canFull = !isApp && !!document.fullscreenEnabled
+export const toggleFull = () => { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(() => {}) }
+
+const STEPS: [Step, any][] = [['de', FileText], ['phieu', SquareCheck], ['cham', Camera], ['diem', ChartColumn]]
+export function App() {
+  const p = page.value, e = exam.value
+  if (!ready.value) return <div class="loading"><span class="spin" /></div>
+  if (p.at === 'exam' && !e) { go('/'); return null }
+  const inExam = p.at === 'exam' && e
+  return <><div id="app-in" class={inExam ? 'in-exam' : ''}>
+    <header class="top"><div class="lead">{inExam ? <><Btn kind="quiet" icon={<ArrowLeft size={20} />} aria-label={t('back')} onClick={() => go('/')} /><b class="ename">{e.name}</b></> : <a href="#/" class="brand"><Mark size={18} /><b>Forma</b></a>}</div>
+      <nav class="steps" aria-label={t('nav')}>{inExam ? STEPS.map(([s, I]) => <a key={s} href={`#/e/${e.id}/${s}`} aria-current={p.step === s ? 'page' : undefined}><I size={18} /><span>{t(`step.${s}`)}</span></a>) : ([['home', '/', t('nav.exams')], ['classes', '/lop', t('nav.classes')], ['sheets', '/mau', t('nav.sheets')]] as const).map(([k, h, l]) => <a key={k} href={`#${h}`} aria-current={p.at === k ? 'page' : undefined}><span>{l}</span></a>)}</nav>
+      <div class="tail">{inExam && <Btn kind="quiet" icon={<Smartphone size={19} />} aria-label={t('send.title')} title={t('send.title')} onClick={() => { dialog.value = 'send' }} />}<button type="button" class="school" onClick={() => { dialog.value = 'settings' }}>{settings.value.school || t('set.school')}</button><Full /><Btn kind="quiet" icon={<Gear size={20} />} aria-label={t('settings')} title={t('settings')} onClick={() => { dialog.value = 'settings' }} /></div></header>
+    <div class="view" key={p.at === 'exam' ? p.id + p.step : p.at}>{inExam ? p.step === 'de' ? <TabDe e={e} key={e.id} /> : p.step === 'phieu' ? <TabPhieu e={e} /> : p.step === 'cham' ? <TabCham e={e} /> : <TabDiem e={e} /> : p.at === 'classes' ? <Classes id={p.id} /> : p.at === 'sheets' ? <Sheets id={p.id} /> : <Home />}</div></div>
+    {inExam && review.value && <Review e={e} />}
+    {dialog.value === 'settings' && <Settings />}{dialog.value === 'send' && e && <SendDialog e={e} />}{dialog.value === 'receive' && <ReceiveDialog />}
+    <div class="corner"><FullAsk />{update.value && <div class="pop"><b>{t('up.ready')}</b><Btn kind="main" onClick={() => update.value?.()}>{t('up.now')}</Btn></div>}</div>
+    <div class="toasts" role="status" aria-live="polite">{toasts.value.map(x => <div class={`toast ${x.kind}`} key={x.id}>{x.text}</div>)}</div></>
+}
+function Full() {
+  const [on, set] = useState(!!document.fullscreenElement)
+  useEffect(() => { const f = () => set(!!document.fullscreenElement); document.addEventListener('fullscreenchange', f); return () => document.removeEventListener('fullscreenchange', f) }, [])
+  return canFull && !standalone ? <Btn kind="quiet" class="wide-only" icon={on ? <Minimize size={19} /> : <Maximize size={19} />} aria-label={on ? t('fullOff') : t('full')} title={on ? t('fullOff') : t('full')} onClick={toggleFull} /> : null
+}
+/** Hỏi toàn màn hình khi mới vào; 5 giây không trả lời thì tự đóng. */
+function FullAsk() {
+  const [on, set] = useState(canFull && !standalone && settings.value.fsAsk && !document.fullscreenElement)
+  useEffect(() => { if (!on) return; const h = setTimeout(() => set(false), 5000); return () => clearTimeout(h) }, [])
+  return on ? <div class="pop ask" role="dialog" aria-label={t('full')}><b>{t('full.ask')}</b><Btn kind="main" icon={<Maximize size={17} />} onClick={() => { toggleFull(); set(false) }}>{t('full.yes')}</Btn><Btn kind="quiet" icon={<X size={18} />} aria-label={t('close')} onClick={() => set(false)} /><i /></div> : null
+}

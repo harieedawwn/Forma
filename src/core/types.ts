@@ -28,7 +28,8 @@ export interface Template {
   image?: string
 }
 
-export interface ShuffleOpts { count: number; start: string; questions: boolean; options: boolean; lockQ: string[]; lockO: string[]; header: boolean }
+export interface ShuffleOpts { count: number; start: string; questions: boolean; options: boolean; lockQ: string[]; lockO: string[]; header: boolean; seed?: string }
+export interface PlanData { code: string; order: number[]; perms: Record<string, number[]> }
 
 export interface Exam {
   id: string; name: string; subject: string; minutes: number; at: number
@@ -40,6 +41,9 @@ export interface Exam {
   sheet: string; sbdDigits: number; codeDigits: number
   classId?: string
   docName?: string
+  plans?: PlanData[]
+  /** đã in hoặc tải: giữ nguyên cách đảo để đáp án luôn khớp bản giấy */
+  locked?: boolean
   opts: ShuffleOpts
   /** đáp án sửa tay cho đề gốc, khoá = id câu */
   keyFix?: Record<string, string>

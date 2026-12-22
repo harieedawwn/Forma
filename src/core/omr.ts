@@ -19,7 +19,7 @@ function shrink(g: Gray, max: number): { g: Gray; k: number } {
 
 interface Blob { x: number; y: number; s: number; fill: number }
 /** Các đốm đen đặc gần vuông: ứng viên dấu góc. */
-function darkSquares(g: Gray): Blob[] {
+export function darkSquares(g: Gray): Blob[] {
   const { w, h, d } = g, I = new Float64Array((w + 1) * (h + 1))
   for (let y = 0; y < h; y++) { let s = 0; for (let x = 0; x < w; x++) { s += d[y * w + x]; I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + s } }
   const R = Math.round(Math.min(w, h) / 11), b = new Uint8Array(w * h)
@@ -167,7 +167,7 @@ export function readSheet(page: Gray, t: Template, tune: Tuning = { strict: 0.5 
   })
   const all = scores.flatMap(s => [...s]).filter(x => x >= 0).sort((a, b) => a - b)
   const strong = all.filter(x => x > 0.2), typical = strong.length ? strong[Math.floor(strong.length * 0.6)] : 0.5
-  const T = Math.min(0.34, Math.max(0.1, typical * 0.42)) * (0.7 + tune.strict * 0.6), low = T * 0.58
+  const T = Math.min(0.34, Math.max(0.1, typical * 0.42)) * (0.7 + tune.strict * 0.6), low = T * 0.42
 
   const res: ReadOut = { sbd: '', code: '', p1: Array(t.struct.n1).fill(''), p2: Array(t.struct.n2).fill('----'), p3: Array(t.struct.n3).fill(''), flags: [], on: [] }
   const flag = (part: Flag['part'], i: number, why: Flag['why']) => { if (!res.flags.some(f => f.part === part && f.i === i)) res.flags.push({ part, i, why }) }

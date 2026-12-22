@@ -1,0 +1,1 @@
+{ "appId": "vn.forma.app", "appName": "Forma", "webDir": "dist", "android": { "backgroundColor": "#1f4d3f" }, "plugins": { "SystemBars": { "insetsHandling": "disable" } } }

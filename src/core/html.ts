@@ -1,6 +1,7 @@
 /** Đề Word sang HTML để xem trước và in PDF. */
 import { child, esc, isW, kids, parseXml, W, wval } from './xml'
 import { ommlToMathml } from './omml'
+import { wmfToSvg } from './wmf'
 import type { Source } from './docx'
 
 export type Images = Map<string, string>
@@ -23,11 +24,9 @@ export async function loadImages(src: Source): Promise<Images> {
   return out
 }
 async function metafile(data: Uint8Array, ext: 'wmf' | 'emf'): Promise<string | null> {
-  const m: any = ext === 'wmf' ? await import('rtf.js/dist/WMFJS.bundle.min.js') : await import('rtf.js/dist/EMFJS.bundle.min.js')
-  const lib = m.default ?? m; lib.loggingEnabled?.(false)
-  let w = 1000, h = 1000
-  if (ext === 'wmf') { const d = new DataView(data.buffer, data.byteOffset); if (d.getUint32(0, true) === 0x9ac6cdd7) { w = Math.abs(d.getInt16(10, true) - d.getInt16(6, true)); h = Math.abs(d.getInt16(12, true) - d.getInt16(8, true)) } }
-  else { const d = new DataView(data.buffer, data.byteOffset); w = Math.abs(d.getInt32(16, true) - d.getInt32(8, true)) + 1; h = Math.abs(d.getInt32(20, true) - d.getInt32(12, true)) + 1 }
+  if (ext === 'wmf') return wmfToSvg(data)
+  const m: any = await import('rtf.js/dist/EMFJS.bundle.min.js'), lib = m.default ?? m; lib.loggingEnabled?.(false)
+  const d = new DataView(data.buffer, data.byteOffset), w = Math.abs(d.getInt32(16, true) - d.getInt32(8, true)) + 1, h = Math.abs(d.getInt32(20, true) - d.getInt32(12, true)) + 1
   const el: SVGElement = new lib.Renderer(buf(data)).render({ width: w + 'px', height: h + 'px', wExt: w, hExt: h, xExt: w, yExt: h, mapMode: 8 })
   el.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   return new XMLSerializer().serializeToString(el)
@@ -81,10 +80,11 @@ function para(p: Element, img: Images): string {
   if (tabs.length) st.push(`tab-size:${((tabs.length > 1 ? tabs[1] - tabs[0] : tabs[0]) / 56.7).toFixed(1)}mm`)
   const ind = child(pp, 'ind'), l = +(wval(ind, 'left') ?? 0); if (l > 0) st.push(`margin-left:${Math.min(l, 1500) / 56.7}mm`)
   const h = inline(p, img)
-  return `<p${st.length ? ` style="${st.join(';')}"` : ''}>${child(pp, 'numPr') ? '– ' : ''}${h || '&nbsp;'}</p>`
+  const id = p.getAttribute('fq')
+  return `<p${id ? ` id="q-${esc(id)}"` : ''}${st.length ? ` style="${st.join(';')}"` : ''}>${child(pp, 'numPr') ? '– ' : ''}${h || '&nbsp;'}</p>`
 }
 function table(t: Element, img: Images): string {
-  const b = child(child(t, 'tblPr'), 'tblBorders'), st = wval(child(child(t, 'tblPr'), 'tblStyle')), lined = b ? kids(b).some(k => !/^(none|nil)$/.test(wval(k) ?? '')) : !!st && !/^TableNormal/.test(st)
+  const b = child(child(t, 'tblPr'), 'tblBorders'), st = wval(child(child(t, 'tblPr'), 'tblStyle')), lined = b ? kids(b).some(k => !/^(none|nil)$/.test(wval(k) ?? '')) : (!!st && !/^TableNormal/.test(st)) || Array.from(t.getElementsByTagNameNS(W, 'tcBorders')).some(c => kids(c).some(k => !/^(none|nil)$/.test(wval(k) ?? '')))
   return `<table class="${lined ? 'd-line' : ''}">${kids(t).filter(k => k.localName === 'tr').map(r => `<tr>${kids(r).filter(k => k.localName === 'tc').map(c => {
     const p = child(c, 'tcPr'), s = wval(child(p, 'gridSpan')), vm = child(p, 'vMerge'); if (vm && wval(vm) !== 'restart') return '<td class="d-vm"></td>'
     return `<td${s ? ` colspan="${s}"` : ''}>${blocks(kids(c), img)}</td>`
