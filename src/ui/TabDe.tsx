@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { BookOpen, CircleAlert, Download, FileDown, FileUp, Lock, LockOpen, Pin, Printer, Shuffle, Sheet, ScanQrCode } from 'lucide-preact'
+import { BookOpen, ChevronDown, CircleAlert, Download, FileDown, FileUp, Lock, LockOpen, Pin, Printer, RotateCcw, Shuffle, Sheet, ScanQrCode } from 'lucide-preact'
 import type { Exam, Key } from '../core/types'
 import type { Question, Warn } from '../core/docx'
 import { cleanNum } from '../core/docx'
-import { keyOf } from '../core/shuffle'
+import { keyOf, resolveCodes } from '../core/shuffle'
 import { parseAnswerTable, typeP1, typeP2, typeP3, type Bundle } from '../core/answers'
 import { parseCsv, readXlsx } from '../core/xlsx'
 import { autoScore } from '../core/score'
@@ -30,9 +30,11 @@ const PART = { mc: 'part1', tf: 'part2', sa: 'part3', essay: 'part4' } as const
 function WithDoc({ e }: { e: Exam }) {
   const s = docState.value!, p = s.parsed, [code, setCode] = useState(''), [sel, setSel] = useState<string | null>(null), [side, setSide] = useState<'set' | 'view'>('set')
   const view = useRef<HTMLDivElement>(null), [zip, setZip] = useState<number | null>(null), [origBusy, setOrigBusy] = useState(false)
+  const [editCodes, setEditCodes] = useState(false)
   const set = (o: Partial<Exam['opts']>) => saveExam(reshuffle({ ...e, opts: { ...e.opts, ...o } }, p))
   const cur = e.codes[code] ? code : ''
-  const html = useMemo(() => examHtml(e, s, cur), [s, cur, e.plans, e.keyFix, e.opts.header, e.name, e.subject, e.minutes, e.org, e.examType, settings.value.school])
+  const activeCodes = resolveCodes(e.opts)
+  const html = useMemo(() => examHtml(e, s, cur), [s, cur, e.plans, e.keyFix, e.opts.header, e.name, e.subject, e.minutes, e.department, e.org, e.schoolYear, e.examType, settings.value.school])
   const warns = p.questions.filter(q => q.warn.length && !e.keyFix?.[q.id]), noKey = p.questions.filter(q => q.type !== 'essay' && !keyOf(q, e.keyFix))
   const over = e.struct.n1 > 40 || e.struct.n2 > 8 || e.struct.n3 > 6
   const open = (id: string) => { setSel(sel === id ? null : id); setCode(''); requestAnimationFrame(() => document.getElementById('q-' + id)?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })) }
@@ -46,22 +48,39 @@ function WithDoc({ e }: { e: Exam }) {
     try { const z = await packZip(e, s, await sheetPdf(e, [undefined]).catch(() => null), (a, b) => setZip(a / b)); await saveFile(`${e.name}.zip`, z, 'application/zip'); lock() } catch (x) { console.error(x); toast(t('err.any'), 'bad') } finally { setZip(null) }
   }
   const print = async () => { await printHtml((cur ? [cur] : Object.keys(e.codes)).map(c => `<article class="paper">${examHtml(e, s, c)}</article>`).join(''), () => printPage(e.name)); lock() }
+  const updateCustomCode = (idx: number, raw: string) => {
+    const val = raw.trim()
+    if (!/^\d{2,6}$/.test(val)) return toast(t('err.code'), 'bad')
+    if (activeCodes.some((c, j) => j !== idx && c === val)) return toast(t('err.codeDup'), 'bad')
+    set({ customCodes: activeCodes.map((c, j) => (j === idx ? val : c)) })
+  }
   const q = p.questions.find(x => x.id === sel)
   return <div class="work" data-side={side}>
     <div class="side-pick"><Seg value={side} onChange={setSide} options={[['set', t('de.setup')], ['view', t('de.view')]]} /></div>
     <aside class="pane">
       <div class="pane-body">
-        <Info e={e} />
+        <Info e={e} full />
         <PresetPicker e={e} />
         <fieldset class="group" disabled={e.locked}>
-          <div class="pair"><Field label={t('de.count')}><Stepper label={t('de.count')} value={e.opts.count} min={1} max={200} onChange={count => set({ count })} /></Field>
-            <Field label={t('de.start')}><Text inputMode="numeric" maxLength={6} value={e.opts.start} onSave={v => /^\d{2,6}$/.test(v) ? set({ start: v }) : toast(t('err.code'), 'bad')} /></Field></div>
+          <div class="pair"><Field label={t('de.count')}><Stepper label={t('de.count')} value={e.opts.count} min={1} max={200} onChange={count => set({ count, customCodes: e.opts.customCodes?.slice(0, count) })} /></Field>
+            <Field label={t('de.start')}><Text inputMode="numeric" maxLength={6} value={e.opts.start} onSave={v => /^\d{2,6}$/.test(v) ? set({ start: v, customCodes: undefined }) : toast(t('err.code'), 'bad')} /></Field></div>
           <div class="chips">{([['questions', 'de.mixQ'], ['options', 'de.mixO'], ['header', 'de.header']] as const).map(([k, l]) => <button type="button" key={k} aria-pressed={e.opts[k]} onClick={() => set({ [k]: !e.opts[k] })}>{t(l)}</button>)}</div>
+          <div class="code-edit-wrap">
+            <button type="button" class={`code-edit-toggle${editCodes ? ' open' : ''}`} aria-expanded={editCodes} onClick={() => setEditCodes(v => !v)}>
+              <span>{t('de.editCodes')}</span>
+              <ChevronDown size={16} />
+            </button>
+            {editCodes && <div class="code-edit-body">
+              <div class="code-edit-grid">
+                {activeCodes.map((c, idx) => <label class="code-edit-item" key={idx}>
+                  <small>{idx + 1}.</small>
+                  <Text inputMode="numeric" maxLength={6} aria-label={`${t('code')} ${idx + 1}`} value={c} onSave={v => updateCustomCode(idx, v)} />
+                </label>)}
+              </div>
+              {e.opts.customCodes?.length && <Btn kind="quiet" icon={<RotateCcw size={15} />} onClick={() => set({ customCodes: undefined })}>{t('de.resetCodes')}</Btn>}
+            </div>}
+          </div>
         </fieldset>
-        {e.opts.header && <div class="pair">
-          <Field label={t('de.org')}><Text value={e.org ?? ''} placeholder={settings.value.school} onSave={v => patchExam({ org: v.trim() || undefined })} /></Field>
-          <Field label={t('de.examType')}><Text value={e.examType ?? ''} placeholder={t('de.examTypeDef')} onSave={v => patchExam({ examType: v.trim() || undefined })} /></Field>
-        </div>}
         {e.locked && <div class="note"><Lock size={16} /><span>{t('de.locked')}</span><Btn kind="quiet" icon={<LockOpen size={16} />} onClick={() => patchExam({ locked: false })}>{t('de.unlock')}</Btn></div>}
         {e.locked && papers.value.length > 0 && <p class="small">{t('de.lockedPapers', { n: papers.value.length })}</p>}
         {over && <div class="note bad"><CircleAlert size={16} /><span>{t('de.over')}</span></div>}
@@ -90,8 +109,21 @@ function WithDoc({ e }: { e: Exam }) {
   </div>
 }
 
-const Info = ({ e }: { e: Exam }) => <div class="group"><Field label={t('exam.name')}><Text value={e.name} onSave={v => v.trim() && patchExam({ name: v.trim() })} /></Field>
-  <div class="pair"><Field label={t('exam.subject')}><Text value={e.subject} placeholder={t('exam.subjectPh')} onSave={subject => patchExam({ subject })} /></Field><Field label={t('exam.minutes')}><Num value={e.minutes} min={1} max={300} onSave={minutes => patchExam({ minutes: Math.round(minutes) })} /></Field></div></div>
+const Info = ({ e, full }: { e: Exam; full?: boolean }) => <div class="group">
+  {full && <div class="pair">
+    <Field label={t('de.department')}><Text value={e.department ?? ''} placeholder={t('de.departmentPh')} onSave={v => patchExam({ department: v.trim() || undefined })} /></Field>
+    <Field label={t('de.org')}><Text value={e.org ?? ''} placeholder={settings.value.school} onSave={v => patchExam({ org: v.trim() || undefined })} /></Field>
+  </div>}
+  <Field label={t('exam.name')}><Text value={e.name} onSave={v => v.trim() && patchExam({ name: v.trim() })} /></Field>
+  {full && <div class="pair">
+    <Field label={t('exam.schoolYear')}><Text value={e.schoolYear ?? ''} placeholder={t('exam.schoolYearPh')} onSave={v => patchExam({ schoolYear: v.trim() || undefined })} /></Field>
+    <Field label={t('de.examType')}><Text value={e.examType ?? ''} placeholder={t('de.examTypeDef')} onSave={v => patchExam({ examType: v.trim() || undefined })} /></Field>
+  </div>}
+  <div class="pair">
+    <Field label={t('exam.subject')}><Text value={e.subject} placeholder={t('exam.subjectPh')} onSave={subject => patchExam({ subject })} /></Field>
+    <Field label={t('exam.minutes')}><Num value={e.minutes} min={1} max={300} onSave={minutes => patchExam({ minutes: Math.round(minutes) })} /></Field>
+  </div>
+</div>
 
 const PresetPicker = ({ e }: { e: Exam }) => {
   const cur = matchPreset(e)?.id ?? ''
@@ -138,7 +170,7 @@ function KeyOnly({ e }: { e: Exam }) {
     <aside class="pane"><div class="pane-body"><Info e={e} />
       <PresetPicker e={e} />
       <div class="group three"><Field label={t('part1')}><Num value={e.struct.n1} max={40} onSave={n => struct({ n1: Math.min(40, Math.round(n)) })} /></Field><Field label={t('part2')}><Num value={e.struct.n2} max={16} onSave={n => struct({ n2: Math.min(16, Math.round(n)) })} /></Field><Field label={t('part3')}><Num value={e.struct.n3} max={12} onSave={n => struct({ n3: Math.min(12, Math.round(n)) })} /></Field></div>
-      <div class="group"><Btn icon={<ScanQrCode size={18} />} onClick={() => setScan(true)}>{t('key.scan')}</Btn><Btn icon={<Sheet size={18} />} onClick={() => pickFile('.xlsx,.csv', false, files)}>{t('key.excel')}</Btn><Btn icon={<FileUp size={18} />} onClick={() => pickFile('.docx,.pdf', false, files)}>{t('key.word')}</Btn><Btn icon={<BookOpen size={18} />} onClick={() => go('/kho')}>{t('bank.fromBank')}</Btn></div>
+      <div class="group"><Btn icon={<ScanQrCode size={18} />} onClick={() => setScan(true)}>{t('key.scan')}</Btn><Btn icon={<Sheet size={18} />} onClick={() => pickFile('.xlsx,.csv', false, files)}>{t('key.excel')}</Btn><Btn icon={<FileUp size={18} />} onClick={() => pickFile('.docx,.pdf', false, files)}>{t('key.word')}</Btn><Btn icon={<BookOpen size={18} />} onClick={() => go('/tao-de')}>{t('bank.fromBank')}</Btn></div>
     </div></aside>
     <main class={`stage${d.over ? ' over' : ''}`}><div class="keys">
       {codes.map(c => { const k = e.codes[c]; return <section class="keycard" key={c}><header><h3>{t('code')} {c}</h3><Btn kind="quiet" onClick={() => { const x = { ...e.codes }; delete x[c]; patchExam({ codes: x }) }}>{t('delete')}</Btn></header>

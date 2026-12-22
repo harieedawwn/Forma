@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
-import { assembleDocxFromBank, createManualBankQuestion, extractBankFromDocx, resolvePreviewHtml } from '../src/core/bank'
+import {
+  assembleDocxFromBank, buildMatrixRows, createManualBankQuestion, drawQuestionsFromMatrix,
+  extractBankFromDocx, resolvePreviewHtml, validateMatrix,
+} from '../src/core/bank'
 import { openDocx, parseExam } from '../src/core/docx'
 import { buildDocx } from '../src/core/build'
 import { gunzip, gzip } from '../src/core/pack'
+import { PRESETS } from '../src/core/presets'
 import { sampleDocx } from '../src/core/sample'
 import { makePlans, originKey } from '../src/core/shuffle'
 import { M } from '../src/core/math'
@@ -146,5 +150,61 @@ describe('Kho câu hỏi (Personal Question Bank)', () => {
     expect(restored.bank?.length).toBe(2)
     expect(restored.bank?.[0].media?.m1.data).toEqual(imgA)
     expect(restored.bank?.[1].media?.m1.data).toEqual(imgB)
+  })
+
+  it('Bảng ma trận đề: gom Chương/Bài, kiểm tra tràn kho & lệch chuẩn, rút đúng số câu từng dòng', async () => {
+    const mk = (type: 'mc' | 'tf' | 'sa', chapter: string, lesson: string, n: number) =>
+      Array.from({ length: n }, (_, i) => createManualBankQuestion({
+        type,
+        grade: '10',
+        subject: 'Vật lí',
+        chapter,
+        lesson,
+        stem: `${chapter} ${lesson} ${type} #${i + 1}`,
+        options: type === 'sa' ? undefined : ['1', '2', '3', '4'],
+        answer: type === 'mc' ? 'A' : type === 'tf' ? 'ĐSĐS' : String(i + 1),
+      }))
+
+    const pool = [
+      ...mk('mc', 'Chương 1', 'Bài 1', 4),
+      ...mk('tf', 'Chương 1', 'Bài 1', 2),
+      ...mk('mc', 'Chương 2', 'Bài 2', 3),
+      ...mk('sa', 'Chương 2', 'Bài 2', 2),
+    ]
+
+    const rows = buildMatrixRows(pool)
+    expect(rows.length).toBe(2)
+    expect(rows[0].avail).toEqual({ mc: 4, tf: 2, sa: 0 })
+    expect(rows[1].avail).toEqual({ mc: 3, tf: 0, sa: 2 })
+
+    // Trống -> không hợp lệ
+    const emptyCheck = validateMatrix(rows)
+    expect(emptyCheck.valid).toBe(false)
+    expect(emptyCheck.total.all).toBe(0)
+
+    // Vượt kho -> báo overflows & không hợp lệ
+    rows[0].want = { mc: 5, tf: 1, sa: 0 }
+    const overCheck = validateMatrix(rows)
+    expect(overCheck.valid).toBe(false)
+    expect(overCheck.overflows).toEqual([`${rows[0].key}:mc`])
+
+    // Hợp lệ & đối chiếu chuẩn THPT KHTN (18-4-6)
+    rows[0].want = { mc: 2, tf: 1, sa: 0 }
+    rows[1].want = { mc: 2, tf: 0, sa: 2 }
+    const khtn = PRESETS.find(p => p.id === 'thpt-khtn')!
+    const okCheck = validateMatrix(rows, khtn)
+    expect(okCheck.valid).toBe(true)
+    expect(okCheck.total).toEqual({ mc: 4, tf: 1, sa: 2, all: 7 })
+    expect(okCheck.presetDiff).toEqual({ mc: 4 - 18, tf: 1 - 4, sa: 2 - 6 })
+
+    // Bốc ngẫu nhiên đúng số câu mỗi Chương/Bài và phần
+    const drawn = drawQuestionsFromMatrix(pool, rows, 42)
+    expect(drawn.length).toBe(7)
+    expect(drawn.filter(q => q.chapter === 'Chương 1' && q.type === 'mc').length).toBe(2)
+    expect(drawn.filter(q => q.chapter === 'Chương 1' && q.type === 'tf').length).toBe(1)
+    expect(drawn.filter(q => q.chapter === 'Chương 2' && q.type === 'mc').length).toBe(2)
+    expect(drawn.filter(q => q.chapter === 'Chương 2' && q.type === 'sa').length).toBe(2)
+    // Không trùng câu hỏi
+    expect(new Set(drawn.map(q => q.id)).size).toBe(7)
   })
 })

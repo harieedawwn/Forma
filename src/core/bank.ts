@@ -5,7 +5,8 @@ import { atoms, atomText, cleanNum, openDocx, paraText, parseExam, type Question
 import { blocks as renderBlocks } from './html'
 import { convertMathInDoc, M } from './math'
 import { wmfToSvg } from './wmf'
-import { uid } from './rng'
+import { rng, shuffled, uid } from './rng'
+import type { ExamPreset } from './presets'
 import { child, esc, isW, kids, mk, parseXml, W, xmlString } from './xml'
 
 export const BANK_GRADES = ['10', '11', '12'] as const
@@ -549,4 +550,93 @@ export function createManualBankQuestion(input: ManualQuestionInput): BankQuesti
     searchText,
     createdAt: Date.now(),
   }
+}
+
+export interface MatrixCounts { mc: number; tf: number; sa: number }
+export interface MatrixRowSpec {
+  key: string
+  chapter: string
+  lesson: string
+  avail: MatrixCounts
+  want: MatrixCounts
+}
+export interface MatrixValidation {
+  total: { mc: number; tf: number; sa: number; all: number }
+  overflows: string[]
+  presetDiff?: MatrixCounts
+  valid: boolean
+}
+
+const MATRIX_KEY_SEP = '\u0000'
+export const matrixRowKey = (chapter: string, lesson: string) => `${chapter.trim()}${MATRIX_KEY_SEP}${lesson.trim()}`
+
+/** Gom câu hỏi đã lọc thành các dòng Chương → Bài cho Bảng ma trận đề. */
+export function buildMatrixRows(items: BankQuestion[], prevWant?: Record<string, MatrixCounts>): MatrixRowSpec[] {
+  const map = new Map<string, MatrixRowSpec>()
+  for (const q of items) {
+    const chapter = q.chapter.trim()
+    const lesson = q.lesson.trim()
+    const key = matrixRowKey(chapter, lesson)
+    let row = map.get(key)
+    if (!row) {
+      const saved = prevWant?.[key]
+      row = {
+        key,
+        chapter,
+        lesson,
+        avail: { mc: 0, tf: 0, sa: 0 },
+        want: saved ? { mc: saved.mc, tf: saved.tf, sa: saved.sa } : { mc: 0, tf: 0, sa: 0 },
+      }
+      map.set(key, row)
+    }
+    row.avail[q.type]++
+  }
+  const cmp = (a: string, b: string) => {
+    if (!a && b) return 1
+    if (a && !b) return -1
+    return a.localeCompare(b, 'vi', { numeric: true })
+  }
+  return Array.from(map.values()).sort((a, b) => cmp(a.chapter, b.chapter) || cmp(a.lesson, b.lesson))
+}
+
+/** Kiểm tra ma trận đề: phải có ít nhất 1 câu, không vượt kho, và đối chiếu chuẩn đề sẵn nếu chọn. */
+export function validateMatrix(rows: MatrixRowSpec[], preset?: ExamPreset): MatrixValidation {
+  const total = { mc: 0, tf: 0, sa: 0, all: 0 }
+  const overflows: string[] = []
+  for (const r of rows) {
+    for (const part of ['mc', 'tf', 'sa'] as const) {
+      const w = Math.max(0, Math.floor(Number.isFinite(r.want[part]) ? r.want[part] : 0))
+      total[part] += w
+      if (w > r.avail[part]) overflows.push(`${r.key}:${part}`)
+    }
+  }
+  total.all = total.mc + total.tf + total.sa
+  const presetDiff = preset
+    ? { mc: total.mc - preset.struct.n1, tf: total.tf - preset.struct.n2, sa: total.sa - preset.struct.n3 }
+    : undefined
+  return { total, overflows, presetDiff, valid: total.all > 0 && overflows.length === 0 }
+}
+
+/** Bốc ngẫu nhiên đúng số lượng câu hỏi theo từng dòng Chương/Bài và từng phần của ma trận. */
+export function drawQuestionsFromMatrix(items: BankQuestion[], rows: MatrixRowSpec[], seed = Date.now()): BankQuestion[] {
+  const buckets = new Map<string, Record<BankType, BankQuestion[]>>()
+  for (const q of items) {
+    const key = matrixRowKey(q.chapter, q.lesson)
+    let b = buckets.get(key)
+    if (!b) { b = { mc: [], tf: [], sa: [] }; buckets.set(key, b) }
+    b[q.type].push(q)
+  }
+  const r = rng(seed)
+  const out: BankQuestion[] = []
+  for (const part of ['mc', 'tf', 'sa'] as const) {
+    for (const row of rows) {
+      const want = Math.max(0, Math.floor(row.want[part] || 0))
+      if (!want) continue
+      const pool = buckets.get(row.key)?.[part] ?? []
+      if (!pool.length) continue
+      const pick = shuffled(pool, r).slice(0, Math.min(want, pool.length))
+      out.push(...pick)
+    }
+  }
+  return out
 }

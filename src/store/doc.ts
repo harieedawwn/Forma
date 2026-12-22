@@ -38,7 +38,8 @@ export function reshuffle(e: Exam, p: Parsed): Exam {
   const plans = e.locked && e.plans ? e.plans : makePlans(p, e.opts, e.opts.seed ?? e.id), codes: Exam['codes'] = {}, maps: NonNullable<Exam['maps']> = {}
   for (const pl of plans) { const r = planKey(p, pl, e.keyFix); codes[pl.code] = r.key; maps[pl.code] = r.map }
   const o = originKey(p, e.keyFix), struct = { n1: o.p1.length, n2: o.p2.length, n3: o.p3.length }, same = struct.n1 === e.struct.n1 && struct.n2 === e.struct.n2 && struct.n3 === e.struct.n3
-  return { ...e, plans, codes, maps, origin: o, struct, score: same ? e.score : autoScore(struct), codeDigits: e.sheet === 'auto' ? Math.max(2, e.opts.start.length) : e.codeDigits }
+  const maxCodeLen = plans.reduce((m, pl) => Math.max(m, pl.code.length), Math.max(2, e.opts.start.length))
+  return { ...e, plans, codes, maps, origin: o, struct, score: same ? e.score : autoScore(struct), codeDigits: e.sheet === 'auto' ? maxCodeLen : e.codeDigits }
 }
 
 export async function importDoc(file: File, into?: Exam): Promise<Exam> {
@@ -64,9 +65,11 @@ export async function importDoc(file: File, into?: Exam): Promise<Exam> {
 }
 
 const headerOf = (e: Exam, s?: DocState | null): HeaderInfo | undefined => e.opts.header ? {
+  department: e.department?.trim() || undefined,
   school: e.org?.trim() || settings.value.school,
   examType: e.examType?.trim() || t('de.examTypeDef'),
   exam: e.name,
+  schoolYear: e.schoolYear?.trim() || undefined,
   subject: e.subject,
   minutes: e.minutes,
   pagesHint: Math.max(1, Math.ceil((s?.parsed.questions.length ?? (e.struct.n1 + e.struct.n2 + e.struct.n3)) / 8)),

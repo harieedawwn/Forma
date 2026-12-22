@@ -28,12 +28,14 @@ export interface Template {
   image?: string
 }
 
-export interface ShuffleOpts { count: number; start: string; questions: boolean; options: boolean; lockQ: string[]; lockO: string[]; header: boolean; seed?: string }
+export interface ShuffleOpts { count: number; start: string; questions: boolean; options: boolean; lockQ: string[]; lockO: string[]; header: boolean; seed?: string; customCodes?: string[] }
 export interface PlanData { code: string; order: number[]; perms: Record<string, number[]> }
 
 export interface Exam {
   id: string; name: string; subject: string; minutes: number; at: number
+  department?: string
   org?: string
+  schoolYear?: string
   examType?: string
   struct: Struct; score: ScoreRule
   codes: Record<string, Key>

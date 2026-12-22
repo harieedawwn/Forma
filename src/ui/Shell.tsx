@@ -6,8 +6,8 @@ import { t } from '../i18n'
 import { Btn, Mark } from './kit'
 import { Home } from './Home'
 import { Bank } from './Bank'
-import { Classes } from './Classes'
-import { Sheets } from './Sheets'
+import { MatrixBuilder } from './MatrixBuilder'
+import { GradeHub } from './GradeHub'
 import { TabDe } from './TabDe'
 import { TabPhieu } from './TabPhieu'
 import { review, Review, TabCham } from './TabCham'
@@ -25,11 +25,14 @@ export function App() {
   if (!ready.value) return <div class="loading"><span class="spin" /></div>
   if (p.at === 'exam' && !e) { go('/'); return null }
   const inExam = p.at === 'exam' && e
+  const isGradeHub = p.at === 'grade' || p.at === 'classes' || p.at === 'sheets'
+  const navKey = p.at === 'bank' ? 'bank' : isGradeHub ? 'grade' : 'build'
+  const viewKey = p.at === 'exam' ? p.id + p.step : isGradeHub ? 'grade' : p.at
   return <><div id="app-in" class={inExam ? 'in-exam' : ''}>
     <header class="top"><div class="lead">{inExam ? <><Btn kind="quiet" icon={<ArrowLeft size={20} />} aria-label={t('back')} onClick={() => go('/')} /><b class="ename">{e.name}</b></> : <a href="#/" class="brand"><Mark size={18} /><b>Forma</b></a>}</div>
-      <nav class="steps" aria-label={t('nav')}>{inExam ? STEPS.map(([s, I]) => <a key={s} href={`#/e/${e.id}/${s}`} aria-current={p.step === s ? 'page' : undefined}><I size={18} /><span>{t(`step.${s}`)}</span></a>) : ([['home', '/', t('nav.exams')], ['bank', '/kho', t('nav.bank')], ['classes', '/lop', t('nav.classes')], ['sheets', '/mau', t('nav.sheets')]] as const).map(([k, h, l]) => <a key={k} href={`#${h}`} aria-current={p.at === k ? 'page' : undefined}><span>{l}</span></a>)}</nav>
+      <nav class="steps" aria-label={t('nav')}>{inExam ? STEPS.map(([s, I]) => <a key={s} href={`#/e/${e.id}/${s}`} aria-current={p.step === s ? 'page' : undefined}><I size={18} /><span>{t(`step.${s}`)}</span></a>) : ([['bank', '/kho', t('nav.bank')], ['build', '/', t('nav.build')], ['grade', '/cham', t('nav.grade')]] as const).map(([k, h, l]) => <a key={k} href={`#${h}`} aria-current={navKey === k ? 'page' : undefined}><span>{l}</span></a>)}</nav>
       <div class="tail">{inExam && <Btn kind="quiet" icon={<Smartphone size={19} />} aria-label={t('send.title')} title={t('send.title')} onClick={() => { dialog.value = 'send' }} />}<button type="button" class="school" title={settings.value.school || t('set.school')} onClick={() => { dialog.value = 'settings' }}>{settings.value.school || t('set.school')}</button><Full /><Btn kind="quiet" icon={<Gear size={20} />} aria-label={t('settings')} title={t('settings')} onClick={() => { dialog.value = 'settings' }} /></div></header>
-    <div class="view" key={p.at === 'exam' ? p.id + p.step : p.at}>{inExam ? p.step === 'de' ? <TabDe e={e} key={e.id} /> : p.step === 'phieu' ? <TabPhieu e={e} /> : p.step === 'cham' ? <TabCham e={e} /> : <TabDiem e={e} /> : p.at === 'bank' ? <Bank /> : p.at === 'classes' ? <Classes id={p.id} /> : p.at === 'sheets' ? <Sheets id={p.id} /> : <Home />}</div></div>
+    <div class="view" key={viewKey}>{inExam ? p.step === 'de' ? <TabDe e={e} key={e.id} /> : p.step === 'phieu' ? <TabPhieu e={e} /> : p.step === 'cham' ? <TabCham e={e} /> : <TabDiem e={e} /> : p.at === 'bank' ? <Bank /> : p.at === 'matrix' ? <MatrixBuilder /> : isGradeHub ? <GradeHub tab={p.at} id={p.id} /> : <Home />}</div></div>
     {inExam && review.value && <Review e={e} />}
     {dialog.value === 'settings' && <Settings />}{dialog.value === 'send' && e && <SendDialog e={e} />}{dialog.value === 'receive' && <ReceiveDialog />}
     <div class="corner"><FullAsk />{update.value && <div class="pop"><b>{t('up.ready')}</b><Btn kind="main" onClick={() => update.value?.()}>{t('up.now')}</Btn></div>}</div>

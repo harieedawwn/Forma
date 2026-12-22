@@ -5,9 +5,11 @@ import { keyOf, type Plan } from './shuffle'
 import { child, esc, isW, kids, mk, parseXml, W, xmlString } from './xml'
 
 export interface HeaderInfo {
+  department?: string
   school: string
   examType?: string
   exam: string
+  schoolYear?: string
   subject: string
   minutes: number
   pagesHint?: number
@@ -270,14 +272,17 @@ export function headerBlock(doc: Document, h: HeaderInfo, code: string): Element
     `<w:p><w:pPr><w:spacing ${spacing}/><w:jc w:val="${jc}"/></w:pPr>${content}</w:p>`
   const txt = (s: string, style: '' | 'b' | 'i' = '') => `<w:r>${rPr(style)}<w:t xml:space="preserve">${esc(s)}</w:t></w:r>`
 
+  const dept = (h.department || '').trim().toUpperCase()
   const org = (h.school || '').trim().toUpperCase() || ' '
   const examType = (h.examType || DEFAULT_EXAM_TYPE).trim().toUpperCase()
   const pages = String(h.pagesHint ?? 1)
   const examTitle = (h.exam || '').trim().toUpperCase() || ' '
+  const year = (h.schoolYear || '').trim()
   const subj = (h.subject || '').trim()
   const timeLine = h.minutes ? `Thời gian làm bài ${h.minutes} phút, không kể thời gian phát đề` : ' '
 
   const leftTop = [
+    ...(dept ? [line(txt(dept, ''))] : []),
     line(txt(org, 'b')),
     line(txt(examType, 'b')),
     line(txt('(Đề thi có ', 'i') + wordField('NUMPAGES', pages, rPr('i')) + txt(' trang)', 'i')),
@@ -285,6 +290,7 @@ export function headerBlock(doc: Document, h: HeaderInfo, code: string): Element
 
   const rightTop = [
     line(txt(examTitle, 'b')),
+    ...(year ? [line(txt(`Năm học: ${year}`, 'b'))] : []),
     line(txt(subj ? `Môn thi: ${subj.toUpperCase()}` : ' ', 'b')),
     line(txt(timeLine, 'i')),
   ].join('')
@@ -346,6 +352,8 @@ export async function buildDocx(src: Source, plan: Plan, header?: HeaderInfo): P
 /** Xuất đề gốc đã chuẩn hoá (công thức thống nhất OMML), tuỳ chọn giữ dấu đáp án. */
 export async function buildOriginDocx(src: Source, opts?: { header?: HeaderInfo; keyFix?: Record<string, string>; markKey?: boolean }): Promise<Uint8Array> {
   const p = parseExam(src)
+  normalizeOptionLabels(p)
+  reflowMcOptions(p)
   if (opts?.markKey !== false) markOriginAnswers(p, opts?.keyFix)
   if (opts?.header) p.body.insertBefore(headerBlock(p.doc, opts.header, ''), p.body.firstChild)
   const z = new JSZip()

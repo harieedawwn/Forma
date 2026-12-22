@@ -11,6 +11,29 @@ export function codeList(start: string, count: number): string[] {
   return Array.from({ length: count }, (_, i) => String(n + i).padStart(start.length, '0'))
 }
 
+/** Danh sách mã đề hiệu lực: ưu tiên customCodes hợp lệ (2–6 chữ số, không trùng), tự bù tuần tự nếu thiếu/lỗi. */
+export function resolveCodes(o: Pick<ShuffleOpts, 'start' | 'count' | 'customCodes'>): string[] {
+  const fallback = codeList(o.start, o.count)
+  if (!o.customCodes?.length) return fallback
+  const out: string[] = []
+  const used = new Set<string>()
+  const pad = Math.max(2, o.start.length)
+  let seq = parseInt(o.start, 10) || 0
+  const nextSeq = () => {
+    while (true) {
+      const c = String(seq++).padStart(pad, '0')
+      if (!used.has(c)) return c
+    }
+  }
+  for (let i = 0; i < o.count; i++) {
+    const raw = (o.customCodes[i] ?? '').trim()
+    const cand = /^\d{2,6}$/.test(raw) && !used.has(raw) ? raw : (!used.has(fallback[i]) ? fallback[i] : nextSeq())
+    used.add(cand)
+    out.push(cand)
+  }
+  return out
+}
+
 function planOnce(p: Parsed, o: ShuffleOpts, r: () => number): Omit<Plan, 'code'> {
   const order = p.questions.map((_, i) => i), perms: Record<string, number[]> = {}, at = new Map(p.questions.map((q, i) => [q, i]))
   for (const s of p.segs) {
@@ -47,7 +70,7 @@ export function planKey(p: Parsed, plan: Plan, fix?: Record<string, string>): { 
 /** Thử nhiều phương án, giữ phương án ít trùng nhất với các mã đã có (cùng câu cùng chỗ, cùng đáp án cùng chỗ). */
 export function makePlans(p: Parsed, o: ShuffleOpts, seed: string): Plan[] {
   const out: Plan[] = [], ans: string[] = []
-  for (const code of codeList(o.start, o.count)) {
+  for (const code of resolveCodes(o)) {
     let best: Plan | null = null, bs = Infinity, ba = ''
     const r = rng(hash(seed + code))
     for (let t = 0; t < 12; t++) {

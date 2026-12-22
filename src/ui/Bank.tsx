@@ -2,15 +2,12 @@ import { useMemo, useState } from 'preact/hooks'
 import { BookOpen, Check, FileUp, Folder, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-preact'
 import type { BankGrade, BankQuestion, BankType } from '../core/types'
 import {
-  assembleDocxFromBank, BANK_GRADES, createManualBankQuestion, extractBankFromDocx, KHTN_SUBJECTS, resolvePreviewHtml,
+  BANK_GRADES, createManualBankQuestion, extractBankFromDocx, KHTN_SUBJECTS, resolvePreviewHtml,
 } from '../core/bank'
 import { cleanNum } from '../core/docx'
-import { PRESETS } from '../core/presets'
-import { rng, shuffled } from '../core/rng'
-import { importDoc } from '../store/doc'
-import { bank, go, removeBankItem, renameChapter, renameLesson, saveBankItems, saveExam, toast } from '../store/state'
+import { bank, go, pickedBankIds, removeBankItem, renameChapter, renameLesson, saveBankItems, toast } from '../store/state'
 import { t } from '../i18n'
-import { Btn, Danger, Field, Modal, Num, pickFile, Seg, Stepper, Text, useDrop } from './kit'
+import { Btn, Danger, Field, Modal, pickFile, Seg, useDrop } from './kit'
 import { docError } from './TabDe'
 
 type Scope = { kind: 'all' } | { kind: 'chapter'; chapter: string } | { kind: 'lesson'; chapter: string; lesson: string }
@@ -72,10 +69,9 @@ export function Bank() {
   const [scope, setScope] = useState<Scope>({ kind: 'all' })
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all')
   const [query, setQuery] = useState('')
-  const [picked, setPicked] = useState<Set<string>>(() => new Set())
+  const picked = pickedBankIds.value
   const [importFile, setImportFile] = useState<File | null | 'open'>(null)
   const [addOpen, setAddOpen] = useState(false)
-  const [createOpen, setCreateOpen] = useState(false)
   const [renaming, setRenaming] = useState<{ kind: 'chapter'; chapter: string } | { kind: 'lesson'; chapter: string; lesson: string } | null>(null)
 
   const subjects = useMemo(() => collectSubjects(all), [all])
@@ -126,21 +122,17 @@ export function Bank() {
   }, [all, picked])
 
   const togglePick = (id: string) => {
-    setPicked(prev => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+    const next = new Set(livePicked)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    pickedBankIds.value = next
   }
   const allVisiblePicked = visible.length > 0 && visible.every(q => livePicked.has(q.id))
   const toggleAllVisible = () => {
-    setPicked(prev => {
-      const next = new Set(prev)
-      if (allVisiblePicked) visible.forEach(q => next.delete(q.id))
-      else visible.forEach(q => next.add(q.id))
-      return next
-    })
+    const next = new Set(livePicked)
+    if (allVisiblePicked) visible.forEach(q => next.delete(q.id))
+    else visible.forEach(q => next.add(q.id))
+    pickedBankIds.value = next
   }
 
   const drop = useDrop(fs => {
@@ -224,7 +216,7 @@ export function Bank() {
         </nav>
       </div>
       <footer class="pane-foot">
-        <Btn kind="main" icon={<Sparkles size={18} />} disabled={!all.length} onClick={() => setCreateOpen(true)}>
+        <Btn kind="main" icon={<Sparkles size={18} />} disabled={!all.length} onClick={() => go('/tao-de')}>
           {livePicked.size ? t('bank.createExamN', { n: livePicked.size }) : t('bank.createExam')}
         </Btn>
       </footer>
@@ -244,7 +236,7 @@ export function Bank() {
         <Btn kind="quiet" onClick={toggleAllVisible}>{allVisiblePicked ? t('bank.clearSel') : t('bank.selectAll')}</Btn>
         {livePicked.size > 0 && <>
           <span class="small">{t('bank.selected', { n: livePicked.size })}</span>
-          <Btn kind="quiet" onClick={() => setPicked(new Set())}>{t('bank.clearSel')}</Btn>
+          <Btn kind="quiet" onClick={() => { pickedBankIds.value = new Set() }}>{t('bank.clearSel')}</Btn>
         </>}
       </div>}
 
@@ -279,16 +271,6 @@ export function Bank() {
       defaultLesson={defaultLesson}
       tree={allTree}
       onClose={() => setAddOpen(false)}
-    />}
-
-    {createOpen && <CreateExamModal
-      all={all}
-      subjects={subjects}
-      initialGrade={gradeFilter}
-      initialSubject={subjectFilter}
-      activeScope={effectiveScope}
-      pickedIds={livePicked}
-      onClose={() => setCreateOpen(false)}
     />}
 
     {renaming && <RenameModal
@@ -550,227 +532,5 @@ function AddModal({ defaultType, defaultGrade, defaultSubject, defaultChapter, d
 
     <datalist id="bank-add-ch">{chapters.map(c => <option key={c} value={c} />)}</datalist>
     <datalist id="bank-add-ls">{lessons.map(l => <option key={l} value={l} />)}</datalist>
-  </Modal>
-}
-
-const scopeKey = (ch: string, ls: string) => `${ch}\u0000${ls}`
-
-function CreateExamModal({ all, subjects, initialGrade, initialSubject, activeScope, pickedIds, onClose }: {
-  all: BankQuestion[]
-  subjects: string[]
-  initialGrade: GradeFilter
-  initialSubject: string
-  activeScope: Scope
-  pickedIds: Set<string>
-  onClose: () => void
-}) {
-  const [mode, setMode] = useState<'random' | 'picked'>(pickedIds.size > 0 ? 'picked' : 'random')
-  const [grade, setGrade] = useState<GradeFilter>(initialGrade)
-  const [subjectPick, setSubjectPick] = useState(initialSubject)
-  const [name, setName] = useState(t('bank.defaultExamName'))
-  const [subject, setSubject] = useState(() => {
-    const s = initialSubject || all[0]?.subject || ''
-    return initialGrade !== 'all' && s && !s.includes(initialGrade) ? `${s} ${initialGrade}` : s
-  })
-  const [minutes, setMinutes] = useState(50)
-  const [presetId, setPresetId] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  const filteredAll = useMemo(
-    () => all.filter(q => matchesGrade(q, grade) && matchesSubject(q, subjectPick)),
-    [all, grade, subjectPick],
-  )
-  const tree = useMemo(() => buildTree(filteredAll), [filteredAll])
-
-  const allKeysFor = (nodes: ChapterNode[]) => {
-    const ks = new Set<string>()
-    for (const ch of nodes) for (const ls of ch.lessons) ks.add(scopeKey(ch.chapter, ls.lesson))
-    return ks
-  }
-
-  const [checkedScopes, setCheckedScopes] = useState<Set<string>>(() => {
-    const initial = new Set<string>()
-    for (const ch of tree) {
-      for (const ls of ch.lessons) {
-        const match = activeScope.kind === 'all'
-          || (activeScope.kind === 'chapter' && activeScope.chapter === ch.chapter)
-          || (activeScope.kind === 'lesson' && activeScope.chapter === ch.chapter && activeScope.lesson === ls.lesson)
-        if (match) initial.add(scopeKey(ch.chapter, ls.lesson))
-      }
-    }
-    return initial.size ? initial : allKeysFor(tree)
-  })
-
-  const updateMetaFilter = (nextGrade: GradeFilter, nextSubj: string) => {
-    setGrade(nextGrade)
-    setSubjectPick(nextSubj)
-    const nextItems = all.filter(q => matchesGrade(q, nextGrade) && matchesSubject(q, nextSubj))
-    const nextTree = buildTree(nextItems)
-    setCheckedScopes(allKeysFor(nextTree))
-    const mcLen = nextItems.filter(q => q.type === 'mc').length
-    const tfLen = nextItems.filter(q => q.type === 'tf').length
-    const saLen = nextItems.filter(q => q.type === 'sa').length
-    const p = PRESETS.find(x => x.id === presetId)
-    if (p) {
-      setN1(Math.min(p.struct.n1, mcLen))
-      setN2(Math.min(p.struct.n2, tfLen))
-      setN3(Math.min(p.struct.n3, saLen))
-    } else {
-      setN1(v => Math.min(v, mcLen))
-      setN2(v => Math.min(v, tfLen))
-      setN3(v => Math.min(v, saLen))
-    }
-    if (nextSubj) setSubject(nextGrade !== 'all' && !nextSubj.includes(nextGrade) ? `${nextSubj} ${nextGrade}` : nextSubj)
-  }
-
-  const pool = useMemo(() => {
-    const items = filteredAll.filter(q => checkedScopes.has(scopeKey(q.chapter, q.lesson)))
-    return {
-      mc: items.filter(q => q.type === 'mc'),
-      tf: items.filter(q => q.type === 'tf'),
-      sa: items.filter(q => q.type === 'sa'),
-    }
-  }, [filteredAll, checkedScopes])
-
-  const [n1, setN1] = useState(() => Math.min(12, pool.mc.length))
-  const [n2, setN2] = useState(() => Math.min(4, pool.tf.length))
-  const [n3, setN3] = useState(() => Math.min(6, pool.sa.length))
-
-  const pickedList = useMemo(() => all.filter(q => pickedIds.has(q.id)), [all, pickedIds])
-  const pickedCounts = useMemo(() => {
-    let a = 0, b = 0, c = 0
-    for (const q of pickedList) { if (q.type === 'mc') a++; else if (q.type === 'tf') b++; else c++ }
-    return { a, b, c }
-  }, [pickedList])
-
-  const applyPresetChoice = (id: string) => {
-    setPresetId(id)
-    const p = PRESETS.find(x => x.id === id)
-    if (!p) return
-    setMinutes(p.minutes)
-    setN1(Math.min(p.struct.n1, pool.mc.length))
-    setN2(Math.min(p.struct.n2, pool.tf.length))
-    setN3(Math.min(p.struct.n3, pool.sa.length))
-  }
-
-  const toggleScope = (k: string) => {
-    setCheckedScopes(prev => {
-      const next = new Set(prev)
-      if (next.has(k)) next.delete(k)
-      else next.add(k)
-      return next
-    })
-  }
-
-  const create = async () => {
-    let chosen: BankQuestion[]
-    if (mode === 'picked') {
-      chosen = pickedList
-    } else {
-      if (n1 > pool.mc.length || n2 > pool.tf.length || n3 > pool.sa.length) {
-        return toast(t('bank.errNotEnough'), 'bad')
-      }
-      const r = rng(Date.now())
-      chosen = [
-        ...shuffled(pool.mc, r).slice(0, n1),
-        ...shuffled(pool.tf, r).slice(0, n2),
-        ...shuffled(pool.sa, r).slice(0, n3),
-      ]
-    }
-    if (!chosen.length) return toast(t('bank.errEmptyExam'), 'bad')
-
-    setBusy(true)
-    try {
-      const examName = name.trim() || t('bank.defaultExamName')
-      const bytes = await assembleDocxFromBank(chosen, { name: examName, subject: subject.trim(), minutes })
-      const file = new File([bytes as BlobPart], `${examName}.docx`, {
-        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      })
-      const created = await importDoc(file)
-      saveExam({ ...created, name: examName, subject: subject.trim(), minutes })
-      toast(t('bank.created', { n: chosen.length }), 'ok')
-      onClose()
-      go(`/e/${created.id}/de`)
-    } catch (e) {
-      docError(e)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return <Modal
-    title={t('bank.createTitle')}
-    wide
-    onClose={onClose}
-    foot={<><Btn onClick={onClose}>{t('cancel')}</Btn><Btn kind="main" busy={busy} onClick={create}>{t('bank.createGo')}</Btn></>}
-  >
-    <div class="group">
-      <Field label={t('exam.name')}><Text value={name} onSave={v => setName(v.trim() || t('bank.defaultExamName'))} /></Field>
-      <div class="pair">
-        <Field label={t('exam.subject')}><Text value={subject} placeholder={t('exam.subjectPh')} onSave={setSubject} /></Field>
-        <Field label={t('exam.minutes')}><Num value={minutes} min={1} max={300} onSave={v => setMinutes(Math.round(v))} /></Field>
-      </div>
-    </div>
-
-    <Seg value={mode} onChange={setMode} options={[['random', t('bank.modeRandom')], ['picked', `${t('bank.modePicked')} (${pickedList.length})`]]} />
-
-    {mode === 'random' ? <>
-      <div class="pair">
-        <div class="field">
-          <span>{t('bank.grade')}</span>
-          <Seg
-            label={t('bank.grade')}
-            value={grade}
-            onChange={g => updateMetaFilter(g, subjectPick)}
-            options={[['all', t('bank.allGrades')], ['10', '10'], ['11', '11'], ['12', '12']]}
-          />
-        </div>
-        <Field label={t('bank.subject')}>
-          <select aria-label={t('bank.subject')} value={subjectPick} onChange={e => updateMetaFilter(grade, e.currentTarget.value)}>
-            <option value="">{t('bank.allSubjects')}</option>
-            {subjects.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-        </Field>
-      </div>
-
-      <Field label={t('de.preset')}>
-        <select aria-label={t('de.preset')} value={presetId} onChange={e => applyPresetChoice(e.currentTarget.value)}>
-          <option value="">{t('de.presetCustom')}</option>
-          {PRESETS.map(p => <option key={p.id} value={p.id}>{t(p.label)} ({t('de.presetMeta', { a: p.struct.n1, b: p.struct.n2, c: p.struct.n3, m: p.minutes })})</option>)}
-        </select>
-      </Field>
-
-      <div class="group three">
-        <Field label={`${t('part1')} (${t('bank.avail', { n: pool.mc.length })})`}>
-          <Stepper label={t('part1')} value={n1} min={0} max={Math.max(pool.mc.length, n1)} onChange={v => { setPresetId(''); setN1(v) }} />
-        </Field>
-        <Field label={`${t('part2')} (${t('bank.avail', { n: pool.tf.length })})`}>
-          <Stepper label={t('part2')} value={n2} min={0} max={Math.max(pool.tf.length, n2)} onChange={v => { setPresetId(''); setN2(v) }} />
-        </Field>
-        <Field label={`${t('part3')} (${t('bank.avail', { n: pool.sa.length })})`}>
-          <Stepper label={t('part3')} value={n3} min={0} max={Math.max(pool.sa.length, n3)} onChange={v => { setPresetId(''); setN3(v) }} />
-        </Field>
-      </div>
-
-      <div class="field">
-        <span>{t('bank.scope')}</span>
-        <div class="bank-scopes">
-          {tree.length === 0 ? <small>{t('bank.emptyFilter')}</small> : tree.map(ch => <div class="bank-scope-ch" key={ch.chapter || '__none__'}>
-            <b>{ch.chapter || t('bank.uncategorized')}</b>
-            {ch.lessons.map(ls => {
-              const k = scopeKey(ch.chapter, ls.lesson)
-              const on = checkedScopes.has(k)
-              return <label class="bank-scope-item" key={k}>
-                <input type="checkbox" checked={on} onChange={() => toggleScope(k)} />
-                <span>{ls.lesson || t('bank.noLesson')}</span>
-                <small>{ls.count}</small>
-              </label>
-            })}
-          </div>)}
-        </div>
-      </div>
-    </> : <div class="note">
-      <span>{pickedList.length ? t('bank.pickedSummary', { total: pickedList.length, ...pickedCounts }) : t('bank.errEmptyExam')}</span>
-    </div>}
   </Modal>
 }

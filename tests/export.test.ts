@@ -4,7 +4,7 @@ import { applyPlan, buildDocx, buildOriginDocx, chooseMcLayout, headerBlock } fr
 import { openDocx, paraText, parseExam } from '../src/core/docx'
 import { blocks as renderBlocks } from '../src/core/html'
 import { buildDocxFromPdfBlocks, groupPdfTextItems } from '../src/core/pdfImport'
-import { makePlans, originKey } from '../src/core/shuffle'
+import { makePlans, originKey, resolveCodes } from '../src/core/shuffle'
 import { child, kids, parseXml, W, wval } from '../src/core/xml'
 
 async function makeSimpleDocx(bodyXml: string, footerXml?: string): Promise<Uint8Array> {
@@ -171,10 +171,72 @@ describe('Xuất đề trộn chuẩn Word: nhãn đen đậm, bố cục đáp 
     expect(preview).toContain('<colgroup>')
     expect(preview.replace(/<[^>]+>/g, '')).toContain('(Đề thi có 4 trang)')
 
-    // Đề gốc (code = '') dùng "Mã đề: ...."
-    const origBytes = await buildOriginDocx(srcNoHdr, { header: { school: 'THPT', exam: 'Đề', subject: 'Toán', minutes: 90 } })
+    // Đề gốc (code = '') dùng "Mã đề: ...." và hỗ trợ department + schoolYear
+    const origBytes = await buildOriginDocx(srcNoHdr, {
+      header: {
+        department: 'Sở GD&ĐT Đồng Tháp',
+        school: 'THPT Trần Quốc Toản',
+        exam: 'Kiểm tra giữa kì',
+        schoolYear: '2026-2027',
+        subject: 'Toán',
+        minutes: 90,
+      },
+    })
     const origSrc = await openDocx(origBytes)
+    expect(origSrc.xml).toContain('SỞ GD&amp;ĐT ĐỒNG THÁP')
+    expect(origSrc.xml).toContain('Năm học: 2026-2027')
     expect(origSrc.xml).toContain('Mã đề: ....')
+  })
+
+  it('xuất đề gốc vẫn chuẩn hoá nhãn đậm, chia 4/2/1 cột và giữ gạch chân xanh đáp án đúng', async () => {
+    const body = [
+      '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Câu 1. </w:t></w:r><w:r><w:t>Chọn đáp án đúng:</w:t></w:r></w:p>',
+      '<w:p><w:r><w:t>A. </w:t></w:r><w:r><w:t>1 m</w:t></w:r></w:p>',
+      '<w:p><w:r><w:rPr><w:color w:val="FF0000"/><w:u w:val="single"/></w:rPr><w:t>B. </w:t></w:r><w:r><w:t>2 m</w:t></w:r></w:p>',
+      '<w:p><w:r><w:t>C. </w:t></w:r><w:r><w:t>3 m</w:t></w:r></w:p>',
+      '<w:p><w:r><w:t>D. </w:t></w:r><w:r><w:t>4 m</w:t></w:r></w:p>',
+    ].join('')
+    const src = await openDocx(await makeSimpleDocx(body))
+    const origBytes = await buildOriginDocx(src, { markKey: true })
+    const origSrc = await openDocx(origBytes)
+    const origParsed = parseExam(origSrc)
+    // 4 đáp án ngắn được gom về 1 dòng 4 cột
+    const paras = kids(origParsed.body).filter(k => k.localName === 'p')
+    expect(paras.length).toBe(2)
+    expect(paraText(paras[1])).toContain('\tB. ')
+    expect(paraText(paras[1])).toContain('\tD. ')
+    // Đáp án B được tô xanh 0B7A4B + gạch chân + đậm; màu đỏ FF0000 gốc đã sạch
+    expect(origSrc.xml).not.toContain('FF0000')
+    expect(origSrc.xml).toContain('0B7A4B')
+    expect(originKey(origParsed).p1).toEqual(['B'])
+    for (const sl of origParsed.questions[0].slots) {
+      const lbl = sl.label.find(r => r.localName === 'r' && /[A-D]/.test(r.textContent ?? ''))!
+      expect(child(child(lbl, 'rPr'), 'b')).toBeTruthy()
+    }
+  })
+
+  it('hỗ trợ danh sách mã đề tuỳ chỉnh (customCodes) và tự bù nếu trùng hoặc sai định dạng', async () => {
+    expect(resolveCodes({ start: '1201', count: 4, customCodes: ['101', '205', '205', 'bad'] })).toEqual(['101', '205', '1203', '1204'])
+
+    const body = [
+      '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Câu 1. </w:t></w:r><w:r><w:t>2 + 2 = ?</w:t></w:r></w:p>',
+      '<w:p><w:r><w:rPr><w:b/><w:u w:val="single"/></w:rPr><w:t>A. </w:t></w:r><w:r><w:t>4</w:t></w:r></w:p>',
+      '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>B. </w:t></w:r><w:r><w:t>5</w:t></w:r></w:p>',
+      '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>C. </w:t></w:r><w:r><w:t>6</w:t></w:r></w:p>',
+      '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>D. </w:t></w:r><w:r><w:t>7</w:t></w:r></w:p>',
+    ].join('')
+    const p = parseExam(await openDocx(await makeSimpleDocx(body)))
+    const plans = makePlans(p, {
+      count: 3,
+      start: '1201',
+      customCodes: ['101', '202', '309'],
+      questions: true,
+      options: true,
+      lockQ: [],
+      lockO: [],
+      header: false,
+    }, 'seed-custom')
+    expect(plans.map(pl => pl.code)).toEqual(['101', '202', '309'])
   })
 })
 

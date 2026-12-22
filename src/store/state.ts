@@ -32,7 +32,16 @@ export type Step = 'de' | 'phieu' | 'cham' | 'diem'
 export const route = signal(location.hash.slice(1) || '/')
 addEventListener('hashchange', () => { route.value = location.hash.slice(1) || '/' })
 export const go = (p: string) => { location.hash = p }
-export const page = computed(() => { const [, a = '', b = '', c = ''] = route.value.split('/'); return a === 'e' ? { at: 'exam' as const, id: b, step: (['de', 'phieu', 'cham', 'diem'].includes(c) ? c : 'de') as Step } : a === 'kho' ? { at: 'bank' as const, id: b } : a === 'lop' ? { at: 'classes' as const, id: b } : a === 'mau' ? { at: 'sheets' as const, id: b } : { at: 'home' as const, id: '' } })
+export const page = computed(() => {
+  const [, a = '', b = '', c = ''] = route.value.split('/')
+  if (a === 'e') return { at: 'exam' as const, id: b, step: (['de', 'phieu', 'cham', 'diem'].includes(c) ? c : 'de') as Step }
+  if (a === 'kho') return { at: 'bank' as const, id: b }
+  if (a === 'tao-de') return { at: 'matrix' as const, id: b }
+  if (a === 'cham') return { at: 'grade' as const, id: b }
+  if (a === 'lop') return { at: 'classes' as const, id: b }
+  if (a === 'mau') return { at: 'sheets' as const, id: b }
+  return { at: 'home' as const, id: '' }
+})
 
 /* ---------- dữ liệu ---------- */
 export const ready = signal(false)
@@ -41,6 +50,7 @@ export const classes = signal<ClassRoom[]>([])
 export const customSheets = signal<Template[]>([])
 export const papers = signal<Paper[]>([])
 export const bank = signal<BankQuestion[]>([])
+export const pickedBankIds = signal<Set<string>>(new Set())
 export const exam = computed(() => page.value.at === 'exam' ? exams.value.find(e => e.id === page.value.id) : undefined)
 export const cls = computed(() => classes.value.find(c => c.id === exam.value?.classId))
 export const BUILTIN = builtins as unknown as Template[]
@@ -92,6 +102,11 @@ export function saveBankItems(items: BankQuestion[]) {
 }
 export function removeBankItem(id: string) {
   bank.value = bank.value.filter(x => x.id !== id)
+  if (pickedBankIds.value.has(id)) {
+    const next = new Set(pickedBankIds.value)
+    next.delete(id)
+    pickedBankIds.value = next
+  }
   db.del('bank', id).catch(fail)
 }
 export function renameChapter(oldName: string, newName: string) {
