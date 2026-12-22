@@ -274,7 +274,7 @@ export function headerBlock(doc: Document, h: HeaderInfo, code: string): Element
   const examType = (h.examType || DEFAULT_EXAM_TYPE).trim().toUpperCase()
   const pages = String(h.pagesHint ?? 1)
   const examTitle = (h.exam || '').trim().toUpperCase() || ' '
-  const subjLine = h.subject.trim() ? `Môn thi: ${h.subject.trim().toUpperCase()}` : ' '
+  const subj = (h.subject || '').trim()
   const timeLine = h.minutes ? `Thời gian làm bài ${h.minutes} phút, không kể thời gian phát đề` : ' '
 
   const leftTop = [
@@ -285,7 +285,7 @@ export function headerBlock(doc: Document, h: HeaderInfo, code: string): Element
 
   const rightTop = [
     line(txt(examTitle, 'b')),
-    line(txt(subjLine, 'b')),
+    line(txt(subj ? `Môn thi: ${subj.toUpperCase()}` : ' ', 'b')),
     line(txt(timeLine, 'i')),
   ].join('')
 

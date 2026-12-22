@@ -7,7 +7,7 @@ const p = (x: string, tabs = false) => `<w:p><w:pPr>${tabs ? '<w:tabs><w:tab w:v
 const mr = (s: string) => `<m:r><m:t>${s}</m:t></m:r>`, sup = (a: string, b: string) => `<m:sSup><m:e>${mr(a)}</m:e><m:sup>${mr(b)}</m:sup></m:sSup>`, om = (s: string) => `<m:oMath>${s}</m:oMath>`
 const half = `<m:f><m:num>${mr('1')}</m:num><m:den>${mr('2')}</m:den></m:f>`, wd = `<m:sSub><m:e>${mr('W')}</m:e><m:sub>${mr('đ')}</m:sub></m:sSub>${mr('=')}`
 type Opt = string | { m: string }
-const mc = (n: number, q: string, os: Opt[], ok: number, inline = true) => { const c = os.map((o, i) => run('ABCD'[i], i === ok ? U : B) + run('. ', B) + (typeof o === 'string' ? run(o) : om(o.m) + run('.'))); return p(run(`Câu ${n}. `, B) + run(q)) + (inline ? p(c.join('<w:r><w:tab/></w:r>'), true) : c.map(x => p(x)).join('')) }
+const mc = (n: number, q: string | { raw: string }, os: Opt[], ok: number, inline = true) => { const c = os.map((o, i) => run('ABCD'[i], i === ok ? U : B) + run('. ', B) + (typeof o === 'string' ? run(o) : om(o.m) + run('.'))); return p(run(`Câu ${n}. `, B) + (typeof q === 'string' ? run(q) : q.raw)) + (inline ? p(c.join('<w:r><w:tab/></w:r>'), true) : c.map(x => p(x)).join('')) }
 const tf = (n: number, q: string, os: [string, boolean][]) => p(run(`Câu ${n}. `, B) + run(q)) + os.map(([s, y], i) => p(run('abcd'[i], y ? U : B) + run(') ', B) + run(s))).join('')
 const sa = (n: number, q: string, a: string) => p(run(`Câu ${n}. `, B) + run(q)) + p(run('Đáp án: ', B) + run(a))
 export async function sampleDocx(): Promise<Uint8Array> {
@@ -15,7 +15,7 @@ export async function sampleDocx(): Promise<Uint8Array> {
     p(run('PHẦN I. ', B) + run('Thí sinh trả lời từ câu 1 đến câu 6. Mỗi câu hỏi thí sinh chỉ chọn một phương án.')),
     mc(1, 'Đại lượng nào sau đây là đại lượng vectơ?', ['Tốc độ.', 'Vận tốc.', 'Quãng đường.', 'Thời gian.'], 1),
     mc(2, 'Trong hệ SI, đơn vị của công suất là', ['oát (W).', 'jun (J).', 'niutơn (N).', 'paxcan (Pa).'], 0),
-    mc(3, 'Vật có khối lượng m chuyển động với tốc độ v. Động năng của vật là', [{ m: wd + mr('mv') }, { m: wd + mr('m') + sup('v', '2') }, { m: wd + half + mr('m') + sup('v', '2') }, { m: wd + mr('2m') + sup('v', '2') }], 2),
+    mc(3, { raw: run('Vật có khối lượng ') + om(mr('m')) + run(' chuyển động với tốc độ ') + om(mr('v')) + run('. Động năng của vật là') }, [{ m: wd + mr('mv') }, { m: wd + mr('m') + sup('v', '2') }, { m: wd + half + mr('m') + sup('v', '2') }, { m: wd + mr('2m') + sup('v', '2') }], 2),
     mc(4, 'Thả một vật rơi tự do từ độ cao 20 m. Lấy g = 10 m/s², thời gian rơi của vật là', ['1 s.', '2 s.', '3 s.', '4 s.'], 1),
     mc(5, 'Lực ma sát trượt tác dụng lên một vật đang trượt trên mặt sàn đứng yên', ['cùng hướng với vận tốc của vật.', 'vuông góc với mặt sàn.', 'hướng thẳng đứng xuống dưới.', 'ngược hướng với vận tốc của vật.'], 3, false),
     mc(6, 'Phát biểu nào sau đây đúng?', ['Mọi vật có khối lượng đều có quán tính.', 'Vật có khối lượng càng lớn thì quán tính càng lớn.', 'Vật đứng yên không có quán tính.', 'Cả A và B đều đúng.'], 3, false),

@@ -15,7 +15,14 @@ export function Home() {
   const take = async (fs: File[]) => { const f = fs[0]; setBusy(true); try { if (/\.forma$/i.test(f.name)) { mergePack(await gunzip(new Uint8Array(await f.arrayBuffer()))); toast(t('receive.done', { n: '' }), 'ok') } else { const e = await importDoc(f); go(`/e/${e.id}/de`) } } catch (x) { docError(x) } finally { setBusy(false) } }
   const d = useDrop(take), list = exams.value
   const only = () => { const e: Exam = { ...newExam(t('exam.new')) }; saveExam(e); go(`/e/${e.id}/de`) }
-  const sample = async () => take([new File([await sampleDocx() as BlobPart], `${t('sample.name')}.docx`)])
+  const sample = async () => {
+    setBusy(true)
+    try {
+      const e = await importDoc(new File([await sampleDocx() as BlobPart], `${t('sample.name')}.docx`))
+      saveExam({ ...e, subject: t('exam.subjectPh') })
+      go(`/e/${e.id}/de`)
+    } catch (x) { docError(x) } finally { setBusy(false) }
+  }
   return <div class={`home${list.length ? '' : ' first'}`}>
     <section class={`drop${d.over ? ' over' : ''}`} {...d.props}>
       <div class="drop-mark"><Mark size={54} /></div>
