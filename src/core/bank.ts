@@ -1,12 +1,15 @@
 /** Chuyển đổi giữa đề Word (.docx) và Kho câu hỏi cá nhân, hỗ trợ công thức OMML và ảnh nhúng. */
 import JSZip from 'jszip'
-import type { BankMedia, BankQuestion, BankType } from './types'
+import type { BankGrade, BankMedia, BankQuestion, BankType } from './types'
 import { atoms, atomText, cleanNum, openDocx, paraText, parseExam, type Question, type Source } from './docx'
 import { blocks as renderBlocks } from './html'
 import { convertMathInDoc, M } from './math'
 import { wmfToSvg } from './wmf'
 import { uid } from './rng'
 import { child, esc, isW, kids, mk, parseXml, W, xmlString } from './xml'
+
+export const BANK_GRADES = ['10', '11', '12'] as const
+export const KHTN_SUBJECTS = ['Toán', 'Vật lí', 'Hóa học', 'Sinh học'] as const
 
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const NS_XMLNS = 'http://www.w3.org/2000/xmlns/'
@@ -36,6 +39,7 @@ const Q_HEAD_RE = /^\s*(?:C(?:â|a\u0302)u|Question|B(?:à|a\u0300)i)\s*\d+\s*[.
 const Q_NUM_RE = /^(\s*(?:C(?:â|a\u0302)u|Question|B(?:à|a\u0300)i)\s*)(\d+)/i
 
 export interface BankMeta {
+  grade?: BankGrade
   subject: string
   chapter: string
   lesson: string
@@ -241,6 +245,7 @@ export async function extractBankFromDocx(
     out.push({
       id: uid(),
       type: q.type,
+      grade: meta.grade ?? '',
       subject,
       chapter,
       lesson,
@@ -534,6 +539,7 @@ export function createManualBankQuestion(input: ManualQuestionInput): BankQuesti
   return {
     id: uid(),
     type: input.type,
+    grade: input.grade ?? '',
     subject: input.subject.trim(),
     chapter: input.chapter.trim(),
     lesson: input.lesson.trim(),

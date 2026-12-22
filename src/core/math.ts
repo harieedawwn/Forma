@@ -1,5 +1,5 @@
 /** Chuyển đổi công thức LaTeX và MathType (OLE/MTEF v3, v5) sang chuẩn thống nhất Word Equation OMML. */
-import { child, isW, kids, W } from './xml'
+import { child, isW, kids, mk, W } from './xml'
 
 export const M = 'http://schemas.openxmlformats.org/officeDocument/2006/math'
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -11,18 +11,32 @@ function mmk(doc: Document, name: string, attrs?: Record<string, string>): Eleme
   if (attrs) for (const k in attrs) e.setAttributeNS(M, 'm:' + k, attrs[k])
   return e
 }
+const mChild = (e: Element | null | undefined, name: string): Element | undefined =>
+  e ? kids(e).find(k => k.namespaceURI === M && k.localName === name) : undefined
 function ensureMathNs(doc: Document) {
   const root = doc.documentElement
   if (root && !root.getAttribute('xmlns:m')) root.setAttributeNS(NS_XMLNS, 'xmlns:m', M)
+  if (root && !root.getAttribute('xmlns:w')) root.setAttributeNS(NS_XMLNS, 'xmlns:w', W)
 }
-function mRun(doc: Document, text: string, plain = false): Element {
+type RunStyle = 'normal' | 'plain' | 'upright' | 'bold'
+function mRun(doc: Document, text: string, style: boolean | RunStyle = false): Element {
+  const st: RunStyle = style === true ? 'plain' : style === false ? 'normal' : style
   const r = mmk(doc, 'r')
-  if (plain) {
+  if (st !== 'normal') {
     const pr = mmk(doc, 'rPr')
-    pr.appendChild(mmk(doc, 'nor'))
-    pr.appendChild(mmk(doc, 'sty', { val: 'p' }))
+    if (st === 'plain') {
+      pr.appendChild(mmk(doc, 'nor'))
+      pr.appendChild(mmk(doc, 'sty', { val: 'p' }))
+    } else if (st === 'upright') {
+      pr.appendChild(mmk(doc, 'sty', { val: 'p' }))
+    } else if (st === 'bold') {
+      pr.appendChild(mmk(doc, 'sty', { val: 'b' }))
+    }
     r.appendChild(pr)
   }
+  const wPr = mk(doc, 'rPr')
+  wPr.appendChild(mk(doc, 'rFonts', { ascii: 'Cambria Math', hAnsi: 'Cambria Math', eastAsia: 'Times New Roman', cs: 'Times New Roman' }))
+  r.appendChild(wPr)
   const t = mmk(doc, 't')
   if (/^\s|\s$/.test(text)) t.setAttribute('xml:space', 'preserve')
   t.textContent = text
@@ -66,6 +80,13 @@ function mScript(doc: Document, base: Element[], sub?: Element[], sup?: Element[
   }
   const el = mmk(doc, 'sSup')
   el.appendChild(mBox(doc, 'e', base)); el.appendChild(mBox(doc, 'sup', sup ?? []))
+  return el
+}
+function mPre(doc: Document, base: Element[], sub?: Element[], sup?: Element[]): Element {
+  const el = mmk(doc, 'sPre')
+  el.appendChild(mBox(doc, 'sub', sub ?? []))
+  el.appendChild(mBox(doc, 'sup', sup ?? []))
+  el.appendChild(mBox(doc, 'e', base))
   return el
 }
 function mAcc(doc: Document, body: Element[], chr: string): Element {
@@ -139,10 +160,11 @@ const SYMS: Record<string, string> = {
   infty: '∞', partial: '∂', nabla: '∇', forall: '∀', exists: '∃',
   in: '∈', notin: '∉', subset: '⊂', subseteq: '⊆', supset: '⊃', supseteq: '⊇',
   cup: '∪', cap: '∩', emptyset: '∅', varnothing: '∅',
-  to: '→', rightarrow: '→', gets: '←', leftarrow: '←', leftrightarrow: '↔',
-  Rightarrow: '⇒', implies: '⇒', Leftarrow: '⇐', Leftrightarrow: '⇔', iff: '⇔',
+  to: '→', rightarrow: '→', longrightarrow: '→', gets: '←', leftarrow: '←', longleftarrow: '←', leftrightarrow: '↔',
+  rightleftharpoons: '⇌', leftrightharpoons: '⇌',
+  Rightarrow: '⇒', Longrightarrow: '⇒', implies: '⇒', Leftarrow: '⇐', Longleftarrow: '⇐', Leftrightarrow: '⇔', Longleftrightarrow: '⇔', iff: '⇔',
   uparrow: '↑', downarrow: '↓', mapsto: '↦',
-  angle: '∠', perp: '⊥', parallel: '∥', triangle: '△', degree: '°', prime: '′',
+  angle: '∠', perp: '⊥', parallel: '∥', triangle: '△', degree: '°', degrees: '°', prime: '′',
   ldots: '…', dots: '…', cdots: '⋯', therefore: '∴', because: '∵',
   hbar: 'ℏ', ell: 'ℓ', Re: 'ℜ', Im: 'ℑ',
   langle: '⟨', rangle: '⟩', lfloor: '⌊', rfloor: '⌋', lceil: '⌈', rceil: '⌉',
@@ -327,6 +349,11 @@ export function latexToOmml(latex: string, doc: Document, display = false): Elem
         return el
       }
       if (ACCENTS[c]) return mAcc(doc, parseGroup(), ACCENTS[c])
+      if (c === 'ce') {
+        const raw = readRawGroup().trim()
+        const chem = parseChem(raw, doc)
+        return chem.length === 1 ? chem[0] : chem.length ? mDel(doc, '', '', [chem]) : null
+      }
       if (TEXT_CMDS.has(c)) {
         const raw = readRawGroup()
         return raw ? mRun(doc, raw, true) : null
@@ -430,8 +457,73 @@ export function latexToOmml(latex: string, doc: Document, display = false): Elem
     return out
   }
 
-  const nodes = parseSeq()
+  const nodes = applyKhtnConventions(parseSeq(), doc)
   return wrapOmml(doc, nodes, display)
+}
+
+/** Chuyển cú pháp hoá học \ce{...} (H2SO4, Fe^{2+}, N2 + 3H2 <=> 2NH3, H2 ^, 5' -> 3') sang OMML đứng. */
+function parseChem(src: string, doc: Document): Element[] {
+  const out: Element[] = []
+  let i = 0
+  while (i < src.length) {
+    if (/\s/.test(src[i])) { i++; continue }
+    if (src.startsWith('<=>', i) || src.startsWith('<->', i)) { out.push(mRun(doc, '⇌')); i += 3; continue }
+    if (src.startsWith('->', i)) { out.push(mRun(doc, '→')); i += 2; continue }
+    if (src.startsWith('<-', i)) { out.push(mRun(doc, '←')); i += 2; continue }
+    if (src[i] === '^' && (i === 0 || /\s/.test(src[i - 1])) && (i + 1 === src.length || /\s/.test(src[i + 1]))) {
+      out.push(mRun(doc, '↑')); i++; continue
+    }
+    if (src[i] === 'v' && i > 0 && /\s/.test(src[i - 1]) && (i + 1 === src.length || /\s/.test(src[i + 1]))) {
+      out.push(mRun(doc, '↓')); i++; continue
+    }
+    if (src[i] === '^' || src[i] === '_') {
+      const isSup = src[i++] === '^'
+      let val = ''
+      if (src[i] === '{') {
+        const end = src.indexOf('}', i + 1)
+        val = end > i ? src.slice(i + 1, end) : src.slice(i + 1)
+        i = end > i ? end + 1 : src.length
+      } else if (i < src.length) {
+        val = src[i++]
+      }
+      const prev = out.pop()
+      const scriptNode = mRun(doc, val.replace(/-/g, '−'))
+      if (prev && prev.namespaceURI === M && prev.localName === 'sSub' && isSup) {
+        const e = mChild(prev, 'e'), s = mChild(prev, 'sub')
+        out.push(mScript(doc, e ? kids(e) : [], s ? kids(s) : [], [scriptNode]))
+      } else {
+        out.push(mScript(doc, prev ? [prev] : [mRun(doc, '')], isSup ? undefined : [scriptNode], isSup ? [scriptNode] : undefined))
+      }
+      continue
+    }
+    if (/[A-Z]/.test(src[i])) {
+      let j = i + 1
+      if (j < src.length && /[a-z]/.test(src[j])) j++
+      const base = mRun(doc, src.slice(i, j), 'plain')
+      i = j
+      let sub = ''
+      while (i < src.length && /\d/.test(src[i])) sub += src[i++]
+      out.push(sub ? mScript(doc, [base], [mRun(doc, sub)]) : base)
+      continue
+    }
+    if (/\d/.test(src[i])) {
+      let j = i + 1
+      while (j < src.length && /[\d.,]/.test(src[j])) j++
+      let num: Element = mRun(doc, src.slice(i, j))
+      i = j
+      if (src[i] === "'") {
+        let primes = ''
+        while (src[i] === "'") { primes += '′'; i++ }
+        num = mScript(doc, [num], undefined, [mRun(doc, primes)])
+      }
+      out.push(num)
+      continue
+    }
+    if (src[i] === "'") { out.push(mRun(doc, '′')); i++; continue }
+    out.push(mRun(doc, src[i] === '-' ? '−' : src[i]))
+    i++
+  }
+  return out
 }
 
 /* ==========================================================================
@@ -540,21 +632,459 @@ export function extractEquationNative(ole: Uint8Array): Uint8Array | null {
   return stream.subarray(cbHdr, end)
 }
 
+/** Bảng ký tự font Symbol (MTEF v3, MTEF v5 NO_MTCODE và Windows Symbol PUA 0xF000–0xF0FF). */
 const MTEF_SYM_ASCII: Record<number, string> = {
-  0x2d: '−', 0x2a: '∗', 0x61: 'α', 0x62: 'β', 0x63: 'χ', 0x64: 'δ', 0x65: 'ε', 0x66: 'φ',
-  0x67: 'γ', 0x68: 'η', 0x69: 'ι', 0x6a: 'ϕ', 0x6b: 'κ', 0x6c: 'λ', 0x6d: 'μ', 0x6e: 'ν',
-  0x6f: 'ο', 0x70: 'π', 0x71: 'θ', 0x72: 'ρ', 0x73: 'σ', 0x74: 'τ', 0x75: 'υ', 0x76: 'ϖ',
-  0x77: 'ω', 0x78: 'ξ', 0x79: 'ψ', 0x7a: 'ζ', 0x41: 'Α', 0x42: 'Β', 0x43: 'Χ', 0x44: 'Δ',
-  0x45: 'Ε', 0x46: 'Φ', 0x47: 'Γ', 0x48: 'Η', 0x49: 'Ι', 0x4b: 'Κ', 0x4c: 'Λ', 0x4d: 'Μ',
-  0x4e: 'Ν', 0x4f: 'Ο', 0x50: 'Π', 0x51: 'Θ', 0x52: 'Ρ', 0x53: 'Σ', 0x54: 'Τ', 0x55: 'Υ',
-  0x57: 'Ω', 0x58: 'Ξ', 0x59: 'Ψ', 0x5a: 'Ζ', 0xa3: '≤', 0xa5: '∞', 0xab: '↔', 0xac: '←',
-  0xad: '↑', 0xae: '→', 0xaf: '↓', 0xb0: '°', 0xb1: '±', 0xb3: '≥', 0xb4: '×', 0xb6: '∂',
-  0xb8: '÷', 0xb9: '≠', 0xba: '≡', 0xbb: '≈', 0xc6: '∅', 0xc7: '∩', 0xc8: '∪', 0xcc: '⊂',
-  0xcd: '⊆', 0xce: '∈', 0xcf: '∉', 0xd0: '∠', 0xd1: '∇', 0xd6: '√', 0xd7: '⋅', 0xdb: '⇔',
-  0xdc: '⇐', 0xde: '⇒',
+  0x22: '∀', 0x24: '∃', 0x27: '∋', 0x2a: '∗', 0x2d: '−', 0x40: '≅',
+  0x41: 'Α', 0x42: 'Β', 0x43: 'Χ', 0x44: 'Δ', 0x45: 'Ε', 0x46: 'Φ', 0x47: 'Γ', 0x48: 'Η',
+  0x49: 'Ι', 0x4a: 'ϑ', 0x4b: 'Κ', 0x4c: 'Λ', 0x4d: 'Μ', 0x4e: 'Ν', 0x4f: 'Ο', 0x50: 'Π',
+  0x51: 'Θ', 0x52: 'Ρ', 0x53: 'Σ', 0x54: 'Τ', 0x55: 'Υ', 0x56: 'ς', 0x57: 'Ω', 0x58: 'Ξ',
+  0x59: 'Ψ', 0x5a: 'Ζ', 0x5c: '∴', 0x5e: '⊥', 0x60: '‾',
+  0x61: 'α', 0x62: 'β', 0x63: 'χ', 0x64: 'δ', 0x65: 'ε', 0x66: 'φ', 0x67: 'γ', 0x68: 'η',
+  0x69: 'ι', 0x6a: 'ϕ', 0x6b: 'κ', 0x6c: 'λ', 0x6d: 'μ', 0x6e: 'ν', 0x6f: 'ο', 0x70: 'π',
+  0x71: 'θ', 0x72: 'ρ', 0x73: 'σ', 0x74: 'τ', 0x75: 'υ', 0x76: 'ϖ', 0x77: 'ω', 0x78: 'ξ',
+  0x79: 'ψ', 0x7a: 'ζ', 0x7e: '∼',
+  0xa1: 'ϒ', 0xa2: '′', 0xa3: '≤', 0xa4: '⁄', 0xa5: '∞', 0xa6: 'ƒ',
+  0xab: '↔', 0xac: '←', 0xad: '↑', 0xae: '→', 0xaf: '↓',
+  0xb0: '°', 0xb1: '±', 0xb2: '″', 0xb3: '≥', 0xb4: '×', 0xb5: '∝', 0xb6: '∂', 0xb7: '•',
+  0xb8: '÷', 0xb9: '≠', 0xba: '≡', 0xbb: '≈', 0xbc: '…',
+  0xc0: 'ℵ', 0xc1: 'ℑ', 0xc2: 'ℜ', 0xc3: '℘', 0xc4: '⊗', 0xc5: '⊕', 0xc6: '∅', 0xc7: '∩',
+  0xc8: '∪', 0xc9: '⊃', 0xca: '⊇', 0xcb: '⊄', 0xcc: '⊂', 0xcd: '⊆', 0xce: '∈', 0xcf: '∉',
+  0xd0: '∠', 0xd1: '∇', 0xd5: '∏', 0xd6: '√', 0xd7: '⋅', 0xd8: '¬', 0xd9: '∧', 0xda: '∨',
+  0xdb: '⇔', 0xdc: '⇐', 0xdd: '⇑', 0xde: '⇒', 0xdf: '⇓',
+  0xe1: '⟨', 0xe5: '∑', 0xf1: '⟩', 0xf2: '∫',
 }
+
+/** Bảng ký tự font MT Extra (Design Science): giữ đúng ℓ, ℏ, ∓, dấu chấm, v.v. */
+const MT_EXTRA_MAP: Record<number, string> = {
+  0x20: ' ', 0x3c: '≪', 0x3e: '≫', 0x43: '⋯', 0x44: '⋱', 0x46: '⌢', 0x4c: '…', 0x4d: '∓',
+  0x55: '⋰', 0x56: '⋮', 0x66: '⌢', 0x68: 'ℏ', 0x6c: 'ℓ', 0x6d: '↦', 0x7e: '∼',
+}
+
+/** Mã PUA đặc trưng của MTCode (khoảng trắng MTEF và dấu ngoặc/chuẩn). */
+const MTCODE_PUA: Record<number, string> = {
+  0xe905: '‖', 0xe90b: '⟨', 0xe90c: '⟩',
+  0xeb00: '', 0xeb01: '', 0xeb02: ' ', 0xeb03: ' ', 0xeb04: ' ', 0xeb05: '',
+  0xef00: '', 0xef01: '', 0xef02: ' ', 0xef03: ' ', 0xef04: ' ', 0xef05: '', 0xef08: '',
+}
+
 const EMBELL_ACC: Record<number, string> = {
-  2: '\u0307', 3: '\u0308', 8: '\u0303', 9: '\u0302', 11: '\u20D7', 12: '\u20D6', 17: '\u0304',
+  2: '\u0307', 3: '\u0308', 4: '\u20DB', 8: '\u0303', 9: '\u0302', 10: '\u0338',
+  11: '\u20D7', 12: '\u20D6', 13: '\u20E1', 14: '\u20D1', 15: '\u20D0', 19: '\u2322', 20: '\u0306',
+}
+
+const MATH_OP_CHARS = /^[=+\-−±∓×÷⋅∗≤≥≠≈≡≅∝<>→←↔⇌⇒⇐⇔]$/
+const TRAILING_PUNCT = /^[,.;:!?]$/
+const TALL_OMML = new Set(['f', 'rad', 'sSub', 'sSup', 'sSubSup', 'sPre', 'nary', 'eqArr', 'm'])
+const REL_OP_RE = /[=<>≤≥≠≈≡→⇌⇒⇔]/
+
+const CHEM_2 = new Set([
+  'He', 'Li', 'Be', 'Ne', 'Na', 'Mg', 'Al', 'Si', 'Cl', 'Ar', 'Ca', 'Sc', 'Ti', 'Cr', 'Mn', 'Fe',
+  'Co', 'Ni', 'Cu', 'Zn', 'Ga', 'Ge', 'As', 'Se', 'Br', 'Kr', 'Rb', 'Sr', 'Zr', 'Nb', 'Mo', 'Tc',
+  'Ru', 'Rh', 'Pd', 'Ag', 'Cd', 'In', 'Sn', 'Sb', 'Te', 'Xe', 'Cs', 'Ba', 'La', 'Ce', 'Pt', 'Au',
+  'Hg', 'Tl', 'Pb', 'Bi', 'Po', 'At', 'Rn', 'Fr', 'Ra', 'Ac', 'Th', 'Pa', 'Np', 'Pu', 'Am',
+])
+const CHEM_1 = new Set(['H', 'B', 'C', 'N', 'O', 'F', 'P', 'S', 'K', 'V', 'I', 'U'])
+const CHARGE_RE = /^(?:\d*[+\-−]|[+\-−]\d*)$/
+const UNIT_MULTI = /^(?:cm|mm|dm|km|nm|μm|pm|ms|μs|ns|min|mg|kg|Hz|kHz|MHz|GHz|rad|kJ|MJ|eV|keV|MeV|GeV|kW|MW|mW|kN|mN|mV|kV|mA|μA|nA|kΩ|MΩ|mC|μC|nC|pC|mF|μF|nF|pF|mH|μH|mT|μT|Wb|Pa|kPa|MPa|atm|mmHg|mol|mL|ml|°C|°F|°K)(?:\/(?:s|h|min|m|cm|km|mol|K|kg|L|l|g))?$/
+const UNIT_COMPOUND = /^(?:m|cm|mm|km|dm|rad|J|kJ|W|N|V|A|C|g|kg|mol)\/(?:s|h|min|m|cm|km|mol|K|kg|L|l|g)$/
+const UNIT_SINGLE = /^(?:m|s|h|g|l|L|J|W|N|V|A|K|C|F|H|T|S|Ω)$/
+const UNIT_POWER_BASE = /^(?:m|cm|mm|dm|km|s|h|K|kg|mol)$/
+const NUM_UNIT_RE = /^((?:.*[^0-9A-Za-z.,])?)(-?\d+(?:[.,]\d+)?)(\s*)(cm\/s|m\/s|km\/h|rad\/s|g\/mol|kJ\/mol|cm|mm|dm|km|nm|μm|ms|μs|ns|min|mg|kg|kHz|MHz|GHz|Hz|rad|kJ|MJ|keV|MeV|GeV|eV|kW|MW|mW|kN|mN|mV|kV|mA|μA|nA|kΩ|MΩ|mC|μC|nC|pC|mF|μF|nF|pF|mH|μH|mT|μT|Wb|kPa|MPa|Pa|atm|mmHg|mol|mL|ml|°C|°F|°K|Ω|[msghlLJWNVAKCFHTS])([,.;:!?]*)$/
+
+const isMathRun = (el: Element) => el.namespaceURI === M && el.localName === 'r'
+function runText(el: Element): string {
+  const t = mChild(el, 't')
+  return t?.textContent ?? ''
+}
+function setRunText(el: Element, s: string) {
+  const t = mChild(el, 't')
+  if (!t) return
+  t.textContent = s
+  if (/^\s|\s$/.test(s)) t.setAttribute('xml:space', 'preserve')
+  else t.removeAttribute('xml:space')
+}
+function runStyleKey(el: Element): RunStyle {
+  const pr = mChild(el, 'rPr')
+  if (!pr) return 'normal'
+  if (mChild(pr, 'nor')) return 'plain'
+  const st = mChild(pr, 'sty')?.getAttributeNS(M, 'val') ?? mChild(pr, 'sty')?.getAttribute('m:val')
+  if (st === 'b') return 'bold'
+  if (st === 'p') return 'upright'
+  return 'normal'
+}
+function setRunStyle(el: Element, style: RunStyle, doc: Document) {
+  mChild(el, 'rPr')?.remove()
+  if (style === 'normal') return
+  const pr = mmk(doc, 'rPr')
+  if (style === 'plain') {
+    pr.appendChild(mmk(doc, 'nor'))
+    pr.appendChild(mmk(doc, 'sty', { val: 'p' }))
+  } else if (style === 'upright') {
+    pr.appendChild(mmk(doc, 'sty', { val: 'p' }))
+  } else if (style === 'bold') {
+    pr.appendChild(mmk(doc, 'sty', { val: 'b' }))
+  }
+  el.insertBefore(pr, el.firstChild)
+}
+function hasTallOmml(nodes: Element[]): boolean {
+  for (const n of nodes) {
+    if (n.namespaceURI === M && TALL_OMML.has(n.localName)) return true
+    if (n.getElementsByTagNameNS(M, 'f').length || n.getElementsByTagNameNS(M, 'rad').length) return true
+  }
+  return false
+}
+function containsTopRelOp(nodes: Element[]): boolean {
+  return nodes.some(n => isMathRun(n) && REL_OP_RE.test(runText(n)))
+}
+const isSingleCharRun = (el: Element, ch: string) => isMathRun(el) && runText(el) === ch
+
+function isChemSequence(s: string): boolean {
+  if (!s || !/^[A-Za-z]+$/.test(s)) return false
+  let i = 0
+  while (i < s.length) {
+    if (i + 2 <= s.length && CHEM_2.has(s.slice(i, i + 2))) { i += 2; continue }
+    if (CHEM_1.has(s[i])) { i += 1; continue }
+    return false
+  }
+  return true
+}
+function containsChem2(s: string): boolean {
+  for (let i = 0; i + 2 <= s.length; i++) if (CHEM_2.has(s.slice(i, i + 2))) return true
+  return false
+}
+function scriptBaseText(el: Element): string {
+  const e = mChild(el, 'e')
+  return e ? (e.textContent ?? '').trim() : ''
+}
+function markBaseStyle(el: Element, style: RunStyle, doc: Document) {
+  if (isMathRun(el)) { setRunStyle(el, style, doc); return }
+  const e = mChild(el, 'e')
+  if (!e) return
+  for (const k of kids(e)) if (isMathRun(k)) setRunStyle(k, style, doc)
+}
+function endsWithNumber(el: Element | undefined): boolean {
+  if (!el) return false
+  if (isMathRun(el)) return /\d\s*$/.test(runText(el))
+  return el.namespaceURI === M && (el.localName === 'f' || el.localName === 'sSup') && /\d$/.test(el.textContent ?? '')
+}
+
+/**
+ * Áp quy ước KHTN Việt Nam (Toán, Vật lí, Hóa học, Sinh học) lên danh sách nút OMML:
+ * - Biến 1 chữ cái Latin độc lập luôn ở dạng nghiêng toán học (không <m:nor/>, không <m:sty m:val="p"/>).
+ * - Đơn vị vật lí sau số, hàm toán học chuẩn (sin, cos, tan, log, ln...), công thức hóa học / ion / t° / hạt nhân giữ dạng đứng.
+ */
+function applyKhtnConventions(input: Element[], doc: Document): Element[] {
+  // B1: Tách số + đơn vị viết liền trong cùng run (vd: "ℓ=35,0 cm", "v=10 m/s", "t=5 s", "27°C", "10 Ω")
+  const nodes: Element[] = []
+  const unitNodes = new Set<Element>()
+  for (const el of input) {
+    if (isMathRun(el) && runStyleKey(el) !== 'bold') {
+      const m = NUM_UNIT_RE.exec(runText(el))
+      if (m) {
+        const [, pre, num, sp, unit, punct] = m
+        const isSingle = UNIT_SINGLE.test(unit) && unit !== 'Ω'
+        // Đơn vị 1 chữ cái (m, s, g, A, V, N, W, J...) chỉ nhận khi có khoảng trắng sau số để không nhầm 2m, 3x, 2A
+        if (!isSingle || sp.length > 0) {
+          nodes.push(mRun(doc, pre + num, 'normal'))
+          const lead = unit.startsWith('°') ? (sp ? ' ' : '') : ' '
+          const uRun = mRun(doc, lead + unit, 'plain')
+          unitNodes.add(uRun)
+          nodes.push(uRun)
+          if (punct) nodes.push(mRun(doc, punct, 'normal'))
+          continue
+        }
+      }
+    }
+    nodes.push(el)
+  }
+
+  // B1.5: Gom ký hiệu nguyên tố 2 chữ cái bị tách khi gắn điện tích / chỉ số (vd: "F" + "e^{2+}" -> "Fe^{2+}", "C" + "l_2" -> "Cl_2")
+  for (let i = 0; i + 1 < nodes.length; i++) {
+    const a = nodes[i], b = nodes[i + 1]
+    if (!isMathRun(a) || b.namespaceURI !== M || !['sSup', 'sSub', 'sSubSup'].includes(b.localName)) continue
+    const aTxt = runText(a).trim(), bBase = scriptBaseText(b)
+    if (!/^[A-Z]$/.test(aTxt) || !/^[a-z]$/.test(bBase) || !CHEM_2.has(aTxt + bBase)) continue
+    const supTxt = (mChild(b, 'sup')?.textContent ?? '').trim()
+    const subTxt = (mChild(b, 'sub')?.textContent ?? '').trim()
+    const isIon = !!supTxt && CHARGE_RE.test(supTxt)
+    const isChemSub = !!subTxt && /^\d+$/.test(subTxt)
+    if (!isIon && !isChemSub) continue
+    const e = mChild(b, 'e')!
+    while (e.firstChild) e.firstChild.remove()
+    e.appendChild(mRun(doc, aTxt + bBase, 'plain'))
+    nodes.splice(i, 1)
+  }
+
+  const chemNodes = new Set<Element>()
+  const hasReactionArrow = nodes.some(n => isMathRun(n) && /[→⇌↑↓]/.test(runText(n)))
+
+  // B2: Nhận diện hạt nhân (<m:sPre>), ion có điện tích, t° và công thức hóa học nhiều nguyên tố
+  for (const el of nodes) {
+    if (el.namespaceURI !== M) continue
+    if (el.localName === 'sPre') {
+      const base = scriptBaseText(el)
+      if (isChemSequence(base)) { markBaseStyle(el, 'plain', doc); chemNodes.add(el) }
+    } else if (el.localName === 'sSup' || el.localName === 'sSubSup') {
+      const base = scriptBaseText(el)
+      const supTxt = (mChild(el, 'sup')?.textContent ?? '').trim()
+      if (base === 't' && (supTxt === '°' || supTxt === '∘')) {
+        markBaseStyle(el, 'plain', doc); chemNodes.add(el)
+      } else if (CHARGE_RE.test(supTxt) && isChemSequence(base)) {
+        markBaseStyle(el, 'plain', doc); chemNodes.add(el)
+      }
+    }
+  }
+
+  // Quét chuỗi công thức hóa học liên tiếp (vd: H₂SO₄, CaCO₃, FeCl₂, CO₂, NH₃, NaOH, H₂↑)
+  const chemInfo = (el: Element): { ok: boolean; hasSub: boolean; has2: boolean; tokens: number } => {
+    if (isMathRun(el)) {
+      const s = runText(el).trim()
+      if (s && isChemSequence(s)) return { ok: true, hasSub: false, has2: containsChem2(s), tokens: s.length }
+      return { ok: false, hasSub: false, has2: false, tokens: 0 }
+    }
+    if (el.namespaceURI === M && (el.localName === 'sSub' || el.localName === 'sSubSup')) {
+      const base = scriptBaseText(el)
+      const subTxt = (mChild(el, 'sub')?.textContent ?? '').trim()
+      if (base && /^\d+$/.test(subTxt) && isChemSequence(base)) {
+        return { ok: true, hasSub: true, has2: containsChem2(base), tokens: 1 }
+      }
+    }
+    if (chemNodes.has(el)) return { ok: true, hasSub: true, has2: true, tokens: 1 }
+    return { ok: false, hasSub: false, has2: false, tokens: 0 }
+  }
+
+  let ci = 0
+  while (ci < nodes.length) {
+    const info = chemInfo(nodes[ci])
+    if (!info.ok) { ci++; continue }
+    let cj = ci
+    let anySub = false, any2 = false, count = 0
+    while (cj < nodes.length) {
+      const inf = chemInfo(nodes[cj])
+      if (!inf.ok) break
+      anySub ||= inf.hasSub
+      any2 ||= inf.has2
+      count++
+      cj++
+    }
+    const segText = nodes.slice(ci, cj).map(n => isMathRun(n) ? runText(n).trim() : scriptBaseText(n)).join('')
+    const isFormula = (any2 && (anySub || count >= 2 || hasReactionArrow || segText.length >= 2))
+      || (anySub && count >= 2)
+      || (anySub && hasReactionArrow)
+      || (hasReactionArrow && count >= 1 && (any2 || anySub || segText.length >= 2))
+    if (isFormula) {
+      for (let k = ci; k < cj; k++) {
+        markBaseStyle(nodes[k], 'plain', doc)
+        chemNodes.add(nodes[k])
+      }
+    }
+    ci = cj
+  }
+
+  // B3: Đơn vị vật lí đứng tách run ngay sau số (vd: "35,0" + " cm", "10" + " m/s", "5" + " s", "10" + " Ω", "10" + " m²")
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i]
+    const prev = nodes[i - 1]
+    if (isMathRun(el)) {
+      const raw = runText(el), trimmed = raw.trim()
+      if (!trimmed) continue
+      const afterNum = endsWithNumber(prev)
+      if (afterNum && (UNIT_MULTI.test(trimmed) || UNIT_COMPOUND.test(trimmed) || trimmed === 'Ω')) {
+        setRunStyle(el, 'plain', doc)
+        unitNodes.add(el)
+        continue
+      }
+      if (afterNum && UNIT_SINGLE.test(trimmed) && (raw.startsWith(' ') || runStyleKey(el) === 'plain' || (prev && isMathRun(prev) && runText(prev).endsWith(' ')))) {
+        setRunStyle(el, 'plain', doc)
+        unitNodes.add(el)
+        continue
+      }
+      // Đơn vị ghép bị tách qua dấu "/" (vd: "m" + "/" + "s")
+      if (trimmed === '/' && i > 0 && i + 1 < nodes.length && unitNodes.has(nodes[i - 1])) {
+        const nxt = nodes[i + 1]
+        if (isMathRun(nxt) && (UNIT_SINGLE.test(runText(nxt).trim()) || UNIT_MULTI.test(runText(nxt).trim()))) {
+          setRunStyle(nxt, 'plain', doc)
+          unitNodes.add(nxt)
+        } else if (nxt.namespaceURI === M && nxt.localName === 'sSup' && UNIT_POWER_BASE.test(scriptBaseText(nxt))) {
+          markBaseStyle(nxt, 'plain', doc)
+          unitNodes.add(nxt)
+        }
+      }
+      // Hàm toán học chuẩn (sin, cos, tan, log, ln...) luôn đứng
+      if (FUNCS.has(trimmed)) {
+        setRunStyle(el, 'plain', doc)
+        continue
+      }
+    } else if (el.namespaceURI === M && el.localName === 'sSup') {
+      const base = scriptBaseText(el)
+      if (endsWithNumber(prev) && UNIT_POWER_BASE.test(base) && prev && isMathRun(prev) && runText(prev).endsWith(' ')) {
+        markBaseStyle(el, 'plain', doc)
+        unitNodes.add(el)
+      }
+    }
+  }
+
+  // B4: Biến Latin 1 chữ cái độc lập (m, v, t, g, l, k, A, x, Q, T, I, U, R, B, e, ℓ...) phải là math-italic
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i]
+    if (chemNodes.has(el) || unitNodes.has(el)) continue
+    if (isMathRun(el)) {
+      const st = runStyleKey(el)
+      if (st === 'plain' || st === 'upright') {
+        const trimmed = runText(el).trim()
+        const prev = nodes[i - 1], next = nodes[i + 1]
+        const nearUnitSlash = (prev && isMathRun(prev) && runText(prev).trim().endsWith('/') && i >= 2 && unitNodes.has(nodes[i - 2]))
+          || (next && isMathRun(next) && runText(next).trim().startsWith('/') && endsWithNumber(prev))
+        const beforeDeg = next && isMathRun(next) && runText(next).trim().startsWith('°')
+        if (/^[A-Za-zℓ]$/.test(trimmed) && !nearUnitSlash && !beforeDeg) {
+          setRunStyle(el, 'normal', doc)
+        }
+      }
+    } else if (el.namespaceURI === M && (el.localName === 'sSub' || el.localName === 'sSup' || el.localName === 'sSubSup')) {
+      const e = mChild(el, 'e')
+      const baseKids = e ? kids(e) : []
+      if (baseKids.length === 1 && isMathRun(baseKids[0])) {
+        const st = runStyleKey(baseKids[0])
+        if ((st === 'plain' || st === 'upright') && /^[A-Za-zℓ]$/.test(runText(baseKids[0]).trim())) {
+          setRunStyle(baseKids[0], 'normal', doc)
+        }
+      }
+    }
+  }
+
+  return nodes
+}
+
+/**
+ * Chuẩn hoá danh sách nút OMML sinh từ MTEF:
+ * 1) Ghép cặp dấu |...| và ‖...‖ (và ngoặc bao cấu trúc cao) thành <m:d> chuẩn Word.
+ * 2) Gộp các <m:r> cùng kiểu liền kề.
+ * 3) Dọn khoảng trắng thừa quanh dấu câu, ngoặc và toán tử để Word tự căn khoảng cách chuẩn.
+ * 4) Áp quy ước KHTN (biến 1 chữ cái nghiêng, đơn vị/hàm/hóa học đứng).
+ */
+function normalizeOmmlList(raw: Element[], doc: Document): Element[] {
+  // 1) Ghép dấu trị tuyệt đối / chuẩn |...| và ‖...‖ bị tách rời thành <m:d>
+  let list = pairSymmetricFence(raw, '|', doc)
+  list = pairSymmetricFence(list, '‖', doc)
+  list = pairMatchedBrackets(list, '(', ')', doc)
+  list = pairMatchedBrackets(list, '[', ']', doc)
+
+  // 2) Gộp các <m:r> liền kề cùng kiểu
+  const merged: Element[] = []
+  for (const el of list) {
+    const prev = merged[merged.length - 1]
+    if (prev && isMathRun(prev) && isMathRun(el) && runStyleKey(prev) === runStyleKey(el)) {
+      setRunText(prev, runText(prev) + runText(el))
+    } else {
+      merged.push(el)
+    }
+  }
+
+  // 3) Dọn khoảng trắng trong từng run và giữa các run liền kề
+  for (const el of merged) {
+    if (!isMathRun(el)) continue
+    let s = runText(el).replace(/\s+/g, ' ')
+    if (runStyleKey(el) !== 'plain') {
+      // Bỏ khoảng trắng trước dấu câu và ngoặc đóng
+      s = s.replace(/\s+([,.;:!?)\]}])/g, '$1')
+      // Bỏ khoảng trắng sau ngoặc mở
+      s = s.replace(/([(\[{])\s+/g, '$1')
+      // Bỏ khoảng trắng hai bên toán tử toán học chuẩn (Word tự căn khoảng cách toán tử)
+      s = s.replace(/\s*([=+\-−±∓×÷⋅∗≤≥≠≈≡≅∝<>→←↔⇌⇒⇐⇔])\s*/g, '$1')
+    } else {
+      s = s.replace(/\s+([,.;:!?)\]}])/g, '$1')
+    }
+    setRunText(el, s)
+  }
+
+  // Dọn khoảng trắng ở biên giữa các nút khác nhau (vd: <m:sSub/> + " =" hoặc "α" + " ,")
+  const out: Element[] = []
+  for (let i = 0; i < merged.length; i++) {
+    const el = merged[i]
+    if (!isMathRun(el)) { out.push(el); continue }
+    let s = runText(el)
+    if (!s) continue
+
+    const prev = out[out.length - 1]
+    const next = merged[i + 1]
+    const prevTxt = prev && isMathRun(prev) ? runText(prev) : ''
+    const nextTxt = next && isMathRun(next) ? runText(next) : ''
+
+    // Khoảng trắng ở đầu run đứng sau toán tử hoặc ngoặc mở
+    if (s.startsWith(' ') && prev && isMathRun(prev) && (MATH_OP_CHARS.test(prevTxt.slice(-1)) || /[(\[{]$/.test(prevTxt))) {
+      s = s.replace(/^ +/, '')
+    }
+    // Khoảng trắng ở cuối run đứng trước dấu câu, ngoặc đóng hoặc toán tử
+    if (s.endsWith(' ') && next && isMathRun(next) && (TRAILING_PUNCT.test(nextTxt[0] ?? '') || /^[)\]}]/.test(nextTxt) || MATH_OP_CHARS.test(nextTxt[0] ?? ''))) {
+      s = s.replace(/ +$/, '')
+    }
+    // Run chỉ chứa khoảng trắng đứng ngay trước dấu câu / toán tử / ngoặc đóng hoặc ngay sau toán tử / ngoặc mở
+    if (s === ' ') {
+      const dropBefore = !next || (isMathRun(next) && (TRAILING_PUNCT.test(nextTxt[0] ?? '') || /^[)\]}]/.test(nextTxt) || MATH_OP_CHARS.test(nextTxt[0] ?? '')))
+      const dropAfter = !prev || (isMathRun(prev) && (MATH_OP_CHARS.test(prevTxt.slice(-1)) || /[(\[{]$/.test(prevTxt)))
+      if (dropBefore || dropAfter) continue
+    }
+    if (!s) continue
+    setRunText(el, s)
+    out.push(el)
+  }
+
+  // Cắt khoảng trắng thừa ở hai đầu danh sách (đặc biệt trong <m:d><m:e> và <m:oMath>)
+  while (out.length && isMathRun(out[0])) {
+    const s = runText(out[0]).replace(/^ +/, '')
+    if (!s) out.shift()
+    else { setRunText(out[0], s); break }
+  }
+  while (out.length && isMathRun(out[out.length - 1])) {
+    const s = runText(out[out.length - 1]).replace(/ +$/, '')
+    if (!s) out.pop()
+    else { setRunText(out[out.length - 1], s); break }
+  }
+  return applyKhtnConventions(out, doc)
+}
+
+function pairSymmetricFence(nodes: Element[], bar: string, doc: Document): Element[] {
+  const idxs: number[] = []
+  nodes.forEach((n, i) => { if (isSingleCharRun(n, bar)) idxs.push(i) })
+  if (idxs.length < 2 || idxs.length % 2 !== 0) return nodes
+  const out: Element[] = []
+  let cur = 0
+  for (let k = 0; k < idxs.length; k += 2) {
+    const a = idxs[k], b = idxs[k + 1]
+    const inner = nodes.slice(a + 1, b)
+    if (!inner.length || containsTopRelOp(inner)) return nodes
+    for (let i = cur; i < a; i++) out.push(nodes[i])
+    out.push(mDel(doc, bar, bar, [normalizeOmmlList(inner, doc)]))
+    cur = b + 1
+  }
+  for (let i = cur; i < nodes.length; i++) out.push(nodes[i])
+  return out
+}
+
+function pairMatchedBrackets(nodes: Element[], open: string, close: string, doc: Document): Element[] {
+  const out: Element[] = []
+  let i = 0
+  while (i < nodes.length) {
+    if (isSingleCharRun(nodes[i], open)) {
+      let depth = 1, j = i + 1
+      while (j < nodes.length && depth > 0) {
+        if (isSingleCharRun(nodes[j], open)) depth++
+        else if (isSingleCharRun(nodes[j], close)) depth--
+        if (depth > 0) j++
+      }
+      if (depth === 0 && j > i + 1) {
+        const inner = nodes.slice(i + 1, j)
+        if (hasTallOmml(inner)) {
+          out.push(mDel(doc, open, close, [normalizeOmmlList(inner, doc)]))
+          i = j + 1
+          continue
+        }
+      }
+    }
+    out.push(nodes[i])
+    i++
+  }
+  return out
 }
 
 /** Giải mã nhị phân MTEF v3/v5 thành <m:oMath>. Trả về null nếu gặp cấu trúc phức tạp không chắc chắn. */
@@ -565,6 +1095,12 @@ export function mtefToOmml(data: Uint8Array, doc: Document): Element | null {
   let p = 5
   const u8 = () => (p < data.length ? data[p++] : -1)
   const u16 = () => { if (p + 2 > data.length) { p = data.length; return -1 } const v = data[p] | (data[p + 1] << 8); p += 2; return v }
+  const readCstr = () => {
+    let s = ''
+    while (p < data.length && data[p] !== 0) s += String.fromCharCode(data[p++])
+    if (p < data.length) p++
+    return s
+  }
   const skipCstr = () => { while (p < data.length && data[p] !== 0) p++; if (p < data.length) p++ }
   const skipNudge = () => {
     const dx = u8(), dy = u8()
@@ -588,8 +1124,14 @@ export function mtefToOmml(data: Uint8Array, doc: Document): Element | null {
     u8() // equationOptions
   }
 
+  // Bảng font & encoding của MTEF v5 (1-based)
+  const encDefs: string[] = ['', 'MTCode', 'Unknown', 'Symbol', 'MT Extra']
+  const fontDefs: { enc: number; name: string }[] = []
+
   let aborted = false
   let depth = 0
+
+  interface PendingPre { sub?: Element[]; sup?: Element[] }
 
   const readEmbells = (): number[] => {
     const out: number[] = []
@@ -620,14 +1162,68 @@ export function mtefToOmml(data: Uint8Array, doc: Document): Element | null {
     for (const em of embells) {
       if (em === 5) cur = mScript(doc, [cur], undefined, [mRun(doc, '′')])
       else if (em === 6) cur = mScript(doc, [cur], undefined, [mRun(doc, '″')])
+      else if (em === 18) cur = mScript(doc, [cur], undefined, [mRun(doc, '‴')])
       else if (em === 17) cur = mBar(doc, [cur], 'top')
+      else if (em === 28) cur = mBar(doc, [cur], 'bot')
       else if (EMBELL_ACC[em]) cur = mAcc(doc, [cur], EMBELL_ACC[em])
       else { aborted = true; return cur }
     }
     return cur
   }
 
-  const readTemplate = (selector: number, variation: number): { el: Element | null; postfix?: 'sub' | 'sup' | 'subsup'; slots: Element[][] } => {
+  const decodeChar = (typeface: number, code: number, noMtCode: boolean): { ch: string; style: RunStyle } | null => {
+    const fd = typeface < 0 ? fontDefs[-typeface - 1] : undefined
+    const encName = fd ? (encDefs[fd.enc] ?? '') : ''
+    const fontName = fd?.name ?? ''
+
+    const isMtExtra = typeface === 11 || /mt\s*extra|euclid\s*extra/i.test(fontName) || /mt\s*extra/i.test(encName)
+    const isSymbolFont = /symbol/i.test(fontName) || /^symbol$/i.test(encName)
+    const isLegacySym = (ver === 3 || noMtCode) && (typeface === 4 || typeface === 5 || typeface === 6)
+
+    let ch = ''
+    if (code >= 0xf000 && code <= 0xf0ff) {
+      const mapped = MTEF_SYM_ASCII[code & 0xff]
+      if (!mapped) return null
+      ch = mapped
+    } else if (code in MTCODE_PUA) {
+      ch = MTCODE_PUA[code]
+    } else if (code >= 0xe000 && code <= 0xf8ff) {
+      return null // PUA chưa rõ → giữ ảnh WMF/EMF gốc
+    } else if (isMtExtra && code < 0x100) {
+      const mapped = MT_EXTRA_MAP[code]
+      if (!mapped) return null
+      ch = mapped
+    } else if ((isSymbolFont || isLegacySym) && code < 0x100) {
+      ch = MTEF_SYM_ASCII[code] ?? String.fromCharCode(code)
+    } else {
+      ch = String.fromCharCode(code)
+    }
+
+    // Chuẩn hoá các ký tự khoảng trắng và đơn vị dễ lẫn
+    if (ch === '\u00b5') ch = 'μ'
+    else if (ch === '\u2126') ch = 'Ω'
+    else if (/^[\u00a0\u2000-\u200a\u202f\u205f]$/.test(ch)) ch = ' '
+
+    let style: RunStyle = 'normal'
+    if (typeface === 1 || typeface === 2) {
+      // Dấu câu hoặc toán tử trong run Text không ép <m:nor/> để tránh vỡ khoảng cách OMML
+      style = (MATH_OP_CHARS.test(ch) || TRAILING_PUNCT.test(ch)) ? 'normal' : 'plain'
+    } else if (typeface === 5) {
+      style = /\p{L}/u.test(ch) ? 'upright' : 'normal'
+    } else if (typeface === 8) {
+      style = /\p{L}/u.test(ch) ? 'upright' : 'normal'
+    } else if (typeface === 7) {
+      style = 'bold'
+    }
+    return { ch, style }
+  }
+
+  const readTemplate = (selector: number, variation: number): {
+    el: Element | null
+    postfix?: 'sub' | 'sup' | 'subsup'
+    prefix?: 'sub' | 'sup' | 'subsup'
+    slots: Element[][]
+  } => {
     const slots: Element[][] = []
     while (p < data.length && !aborted) {
       const saved = p, b = u8()
@@ -647,11 +1243,14 @@ export function mtefToOmml(data: Uint8Array, doc: Document): Element | null {
           if (f & 0x40) { if ((u8() & 0x0f) === 7) skipRuler() }
           slots.push(readLine(!!(f & 0x10)))
         }
-      } else {
-        // Ký tự hoặc đối tượng phụ (vd dấu ngoặc trang trí trong template): bỏ qua phần tử đơn
+      } else if (rec === 4) {
         p = saved
         const sub = readOne()
-        if (sub && slots.length === 0) slots.push([sub])
+        slots.push(sub ? [sub] : [])
+      } else {
+        // Ký tự trang trí của template (dấu ngoặc, thanh phân số, dấu căn, ký hiệu tích phân): đọc qua và bỏ
+        p = saved
+        readOne()
       }
     }
     if (aborted) return { el: null, slots }
@@ -677,23 +1276,27 @@ export function mtefToOmml(data: Uint8Array, doc: Document): Element | null {
         : sel === 19 ? '∑' : sel === 20 ? '∏' : sel === 21 ? '∐' : sel === 22 ? '⋃' : '⋂'
       return { el: mNary(doc, ch, slots[1], slots[2], slots[0]), slots }
     }
-    if (sel === 26) {
-      const el = mmk(doc, 'limLow')
+    if (sel === 26 || sel === 27) {
+      const upp = sel === 27 && !!(variation & 1)
+      const el = mmk(doc, upp ? 'limUpp' : 'limLow')
       el.appendChild(mBox(doc, 'e', slots[0] ?? []))
       el.appendChild(mBox(doc, 'lim', slots[1] ?? []))
       return { el, slots }
     }
-    if (sel === 30) return { el: null, postfix: 'sub', slots }
-    if (sel === 31) return { el: null, postfix: 'sup', slots }
-    if (sel === 32) return { el: null, postfix: 'subsup', slots }
-    if (sel === 34) return { el: mAcc(doc, slots[0] ?? [], '\u20D7'), slots }
+    if (sel === 30) return { el: null, [variation & 1 ? 'prefix' : 'postfix']: 'sub', slots }
+    if (sel === 31) return { el: null, [variation & 1 ? 'prefix' : 'postfix']: 'sup', slots }
+    if (sel === 32) return { el: null, [variation & 1 ? 'prefix' : 'postfix']: 'subsup', slots }
+    if (sel === 34) {
+      const acc = (variation & 3) === 1 ? '\u20D6' : (variation & 3) === 3 ? '\u20E1' : '\u20D7'
+      return { el: mAcc(doc, slots[0] ?? [], acc), slots }
+    }
     if (sel === 35) return { el: mAcc(doc, slots[0] ?? [], '\u0303'), slots }
     if (sel === 36) return { el: mAcc(doc, slots[0] ?? [], '\u0302'), slots }
     aborted = true
     return { el: null, slots }
   }
 
-  const readOne = (prev?: Element[]): Element | null => {
+  const readOne = (prev?: Element[], pendingPre?: PendingPre[]): Element | null => {
     if (p >= data.length || aborted || ++depth > 64) { aborted = true; return null }
     try {
       const b = u8()
@@ -719,12 +1322,13 @@ export function mtefToOmml(data: Uint8Array, doc: Document): Element | null {
       }
 
       if (rec === 2) { // CHAR
-        let typeface = 0, code = -1, embells: number[] = []
+        let typeface = 0, code = -1, embells: number[] = [], noMtCode = false
         if (ver === 5) {
           const opt = u8()
           if (opt & 0x08) skipNudge()
           typeface = u8() - 128
-          if (!(opt & 0x20)) code = u16()
+          noMtCode = !!(opt & 0x20)
+          if (!noMtCode) code = u16()
           if (opt & 0x04) { const fp = u8(); if (code < 0) code = fp }
           if (opt & 0x10) { const fp = u16(); if (code < 0) code = fp }
           if (opt & 0x01) embells = readEmbells()
@@ -736,12 +1340,10 @@ export function mtefToOmml(data: Uint8Array, doc: Document): Element | null {
           if (f & 0x40) embells = readEmbells()
         }
         if (code < 0 || aborted) { aborted = true; return null }
-        let ch = ''
-        if (ver === 3 && (typeface === 4 || typeface === 5 || typeface === 6)) ch = MTEF_SYM_ASCII[code] ?? String.fromCharCode(code)
-        else if (code >= 0xe000 && code <= 0xf8ff) { aborted = true; return null } // ký tự riêng chưa ánh xạ → giữ ảnh gốc
-        else ch = String.fromCharCode(code)
-        const plain = typeface === 1 || typeface === 2 || typeface === 7 // Text / Function / Number
-        return applyEmbells(mRun(doc, ch, plain), embells)
+        const decoded = decodeChar(typeface, code, noMtCode)
+        if (!decoded) { aborted = true; return null }
+        if (!decoded.ch) return null
+        return applyEmbells(mRun(doc, decoded.ch, decoded.style), embells)
       }
 
       if (rec === 3) { // TMPL
@@ -759,6 +1361,12 @@ export function mtefToOmml(data: Uint8Array, doc: Document): Element | null {
         }
         const t = readTemplate(sel, varv)
         if (aborted) return null
+        if (t.prefix && pendingPre) {
+          const sub = t.prefix === 'sub' ? (t.slots[0] ?? []) : t.prefix === 'subsup' ? (t.slots[0] ?? []) : undefined
+          const sup = t.prefix === 'sup' ? (t.slots[1]?.length ? t.slots[1] : t.slots[0] ?? []) : t.prefix === 'subsup' ? (t.slots[1] ?? []) : undefined
+          pendingPre.push({ sub, sup })
+          return null
+        }
         if (t.postfix) {
           const base = prev?.length ? [prev.pop()!] : [mRun(doc, '')]
           const sub = t.postfix === 'sub' ? (t.slots[0] ?? []) : t.postfix === 'subsup' ? (t.slots[0] ?? []) : undefined
@@ -805,7 +1413,7 @@ export function mtefToOmml(data: Uint8Array, doc: Document): Element | null {
         return mMatrix(doc, grid)
       }
 
-      // Bản ghi định dạng/metadata không tạo nội dung hiển thị
+      // Bản ghi định dạng/metadata
       if (rec === 7) { skipRuler(); return null }
       if (rec === 8) { p += 2; return null }
       if (rec === 9) { const ls = u8(); if (ls === 100) p += 2; else if (ls === 101) p += 4; else p += 1; return null }
@@ -813,9 +1421,9 @@ export function mtefToOmml(data: Uint8Array, doc: Document): Element | null {
       if (ver === 5) {
         if (rec === 15) { const c = u8(); if (c >= 128) u8(); return null }
         if (rec === 16) { const o = u8(); const model = o & 3; p += model === 1 ? 8 : 6; if (o & 4) skipCstr(); return null }
-        if (rec === 17) { u8(); skipCstr(); return null }
+        if (rec === 17) { const enc = u8(); const name = readCstr(); fontDefs.push({ enc, name }); return null }
         if (rec === 18) { u8(); const ns = u8(); skipNibbles(ns); const nsp = u8(); skipNibbles(nsp); const nst = u8(); for (let i = 0; i < nst && p < data.length; i++) if (u8() !== 0) u8(); return null }
-        if (rec === 19) { skipCstr(); return null }
+        if (rec === 19) { encDefs.push(readCstr()); return null }
       }
       aborted = true
       return null
@@ -826,14 +1434,36 @@ export function mtefToOmml(data: Uint8Array, doc: Document): Element | null {
 
   const readList = (): Element[] => {
     const out: Element[] = []
+    const pendingPre: PendingPre[] = []
     while (p < data.length && !aborted) {
       const saved = p, b = u8()
       if (b <= 0) break
       p = saved
-      const el = readOne(out)
-      if (el) out.push(el)
+      const el = readOne(out, pendingPre)
+      if (!el) continue
+      if (pendingPre.length) {
+        const pre = pendingPre.shift()!
+        const base: Element[] = [el]
+        // Gom ký hiệu nguyên tố 2 chữ cái (vd: Pu, He, Ra, Th) vào cùng gốc <m:sPre>
+        if (isMathRun(el) && /^[A-Z]$/.test(runText(el))) {
+          const nextSaved = p, nb = u8()
+          if (nb > 0) {
+            p = nextSaved
+            const nxt = readOne(undefined, undefined)
+            if (nxt && isMathRun(nxt) && /^[a-z]$/.test(runText(nxt))) {
+              base.push(nxt)
+            } else {
+              p = nextSaved
+            }
+          }
+        }
+        out.push(mPre(doc, normalizeOmmlList(base, doc), pre.sub, pre.sup))
+      } else {
+        out.push(el)
+      }
     }
-    return out
+    for (const pre of pendingPre) out.push(mPre(doc, [mRun(doc, '')], pre.sub, pre.sup))
+    return normalizeOmmlList(out, doc)
   }
 
   const nodes = readList()

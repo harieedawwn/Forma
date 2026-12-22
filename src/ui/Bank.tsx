@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'preact/hooks'
 import { BookOpen, Check, FileUp, Folder, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-preact'
-import type { BankQuestion, BankType } from '../core/types'
-import { assembleDocxFromBank, createManualBankQuestion, extractBankFromDocx, resolvePreviewHtml } from '../core/bank'
+import type { BankGrade, BankQuestion, BankType } from '../core/types'
+import {
+  assembleDocxFromBank, BANK_GRADES, createManualBankQuestion, extractBankFromDocx, KHTN_SUBJECTS, resolvePreviewHtml,
+} from '../core/bank'
 import { cleanNum } from '../core/docx'
 import { PRESETS } from '../core/presets'
 import { rng, shuffled } from '../core/rng'
@@ -13,6 +15,7 @@ import { docError } from './TabDe'
 
 type Scope = { kind: 'all' } | { kind: 'chapter'; chapter: string } | { kind: 'lesson'; chapter: string; lesson: string }
 type TypeFilter = 'all' | BankType
+type GradeFilter = 'all' | '10' | '11' | '12'
 
 const TYPE_LABEL = { mc: 'part1', tf: 'part2', sa: 'part3' } as const
 const cmpVi = (a: string, b: string) => a.localeCompare(b, 'vi', { numeric: true })
@@ -52,9 +55,20 @@ function buildTree(items: BankQuestion[]): ChapterNode[] {
 const scopeMatches = (q: BankQuestion, s: Scope) =>
   s.kind === 'all' ? true : s.kind === 'chapter' ? q.chapter === s.chapter : q.chapter === s.chapter && q.lesson === s.lesson
 
+const matchesGrade = (q: BankQuestion, g: GradeFilter) => g === 'all' || (q.grade ?? '') === g
+const matchesSubject = (q: BankQuestion, s: string) => !s || q.subject === s
+
+function collectSubjects(items: BankQuestion[]): string[] {
+  const extras = [...new Set(items.map(q => q.subject.trim()).filter(s => s && !(KHTN_SUBJECTS as readonly string[]).includes(s)))]
+    .sort(cmpVi)
+  return [...KHTN_SUBJECTS, ...extras]
+}
+
 export function Bank() {
   const all = bank.value
   const [side, setSide] = useState<'set' | 'view'>('view')
+  const [gradeFilter, setGradeFilter] = useState<GradeFilter>('all')
+  const [subjectFilter, setSubjectFilter] = useState('')
   const [scope, setScope] = useState<Scope>({ kind: 'all' })
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all')
   const [query, setQuery] = useState('')
@@ -64,8 +78,23 @@ export function Bank() {
   const [createOpen, setCreateOpen] = useState(false)
   const [renaming, setRenaming] = useState<{ kind: 'chapter'; chapter: string } | { kind: 'lesson'; chapter: string; lesson: string } | null>(null)
 
-  const tree = useMemo(() => buildTree(all), [all])
-  const inScope = useMemo(() => all.filter(q => scopeMatches(q, scope)), [all, scope])
+  const subjects = useMemo(() => collectSubjects(all), [all])
+  const byMeta = useMemo(
+    () => all.filter(q => matchesGrade(q, gradeFilter) && matchesSubject(q, subjectFilter)),
+    [all, gradeFilter, subjectFilter],
+  )
+  const tree = useMemo(() => buildTree(byMeta), [byMeta])
+  const allTree = useMemo(() => buildTree(all), [all])
+
+  const effectiveScope = useMemo<Scope>(() => {
+    if (scope.kind === 'all') return scope
+    const ch = tree.find(x => x.chapter === scope.chapter)
+    if (!ch) return { kind: 'all' }
+    if (scope.kind === 'lesson' && !ch.lessons.some(l => l.lesson === scope.lesson)) return { kind: 'chapter', chapter: ch.chapter }
+    return scope
+  }, [scope, tree])
+
+  const inScope = useMemo(() => byMeta.filter(q => scopeMatches(q, effectiveScope)), [byMeta, effectiveScope])
   const counts = useMemo(() => {
     let mc = 0, tf = 0, sa = 0
     for (const q of inScope) {
@@ -85,6 +114,7 @@ export function Bank() {
         || q.chapter.toLowerCase().includes(kw)
         || q.lesson.toLowerCase().includes(kw)
         || q.subject.toLowerCase().includes(kw)
+        || (q.grade ?? '').includes(kw)
     })
   }, [inScope, typeFilter, query])
 
@@ -118,14 +148,33 @@ export function Bank() {
     if (f) setImportFile(f)
   })
 
-  const defaultChapter = scope.kind === 'all' ? '' : scope.chapter
-  const defaultLesson = scope.kind === 'lesson' ? scope.lesson : ''
-  const defaultSubject = inScope[0]?.subject ?? all[0]?.subject ?? ''
+  const defaultGrade: BankGrade = gradeFilter === 'all' ? '10' : gradeFilter
+  const defaultSubject = subjectFilter || inScope[0]?.subject || all[0]?.subject || KHTN_SUBJECTS[1]
+  const defaultChapter = effectiveScope.kind === 'all' ? '' : effectiveScope.chapter
+  const defaultLesson = effectiveScope.kind === 'lesson' ? effectiveScope.lesson : ''
 
   return <div class="work bank-work" data-side={side} {...drop.props}>
     <div class="side-pick"><Seg value={side} onChange={setSide} options={[['set', t('bank.tree')], ['view', t('bank.list')]]} /></div>
     <aside class="pane">
       <div class="pane-body">
+        <div class="bank-filters">
+          <div class="field">
+            <span>{t('bank.grade')}</span>
+            <Seg
+              label={t('bank.grade')}
+              value={gradeFilter}
+              onChange={g => { setGradeFilter(g); setScope({ kind: 'all' }) }}
+              options={[['all', t('bank.allGrades')], ['10', '10'], ['11', '11'], ['12', '12']]}
+            />
+          </div>
+          <Field label={t('bank.subject')}>
+            <select aria-label={t('bank.subject')} value={subjectFilter} onChange={e => { setSubjectFilter(e.currentTarget.value); setScope({ kind: 'all' }) }}>
+              <option value="">{t('bank.allSubjects')}</option>
+              {subjects.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </Field>
+        </div>
+
         <div class="bank-types" role="tablist" aria-label={t('bank.qType')}>
           <button type="button" role="tab" aria-selected={typeFilter === 'all'} onClick={() => setTypeFilter('all')}>
             <span>{t('bank.allTypes')}</span><b>{counts.all}</b>
@@ -142,14 +191,14 @@ export function Bank() {
         </div>
 
         <nav class="bank-tree" aria-label={t('bank.tree')}>
-          <button type="button" class="pick" aria-current={scope.kind === 'all' ? 'page' : undefined} onClick={() => { setScope({ kind: 'all' }); setSide('view') }}>
+          <button type="button" class="pick" aria-current={effectiveScope.kind === 'all' ? 'page' : undefined} onClick={() => { setScope({ kind: 'all' }); setSide('view') }}>
             <BookOpen size={17} />
             <span class="grow"><b>{t('bank.all')}</b></span>
-            <small>{all.length}</small>
+            <small>{byMeta.length}</small>
           </button>
           {tree.map(ch => {
             const chLabel = ch.chapter || t('bank.uncategorized')
-            const chActive = scope.kind === 'chapter' && scope.chapter === ch.chapter
+            const chActive = effectiveScope.kind === 'chapter' && effectiveScope.chapter === ch.chapter
             return <div class="bank-ch" key={ch.chapter || '__none__'}>
               <div class="bank-node">
                 <button type="button" class="pick" aria-current={chActive ? 'page' : undefined} onClick={() => { setScope({ kind: 'chapter', chapter: ch.chapter }); setSide('view') }}>
@@ -161,7 +210,7 @@ export function Bank() {
               </div>
               {ch.lessons.map(ls => {
                 const lsLabel = ls.lesson || t('bank.noLesson')
-                const lsActive = scope.kind === 'lesson' && scope.chapter === ch.chapter && scope.lesson === ls.lesson
+                const lsActive = effectiveScope.kind === 'lesson' && effectiveScope.chapter === ch.chapter && effectiveScope.lesson === ls.lesson
                 return <div class="bank-node bank-lesson" key={ls.lesson || '__none__'}>
                   <button type="button" class="pick" aria-current={lsActive ? 'page' : undefined} onClick={() => { setScope({ kind: 'lesson', chapter: ch.chapter, lesson: ls.lesson }); setSide('view') }}>
                     <span class="grow"><b>{lsLabel}</b></span>
@@ -214,26 +263,30 @@ export function Bank() {
 
     {importFile !== null && <ImportModal
       initialFile={importFile === 'open' ? null : importFile}
+      defaultGrade={defaultGrade}
       defaultSubject={defaultSubject}
       defaultChapter={defaultChapter}
       defaultLesson={defaultLesson}
-      tree={tree}
+      tree={allTree}
       onClose={() => setImportFile(null)}
     />}
 
     {addOpen && <AddModal
       defaultType={typeFilter === 'all' ? 'mc' : typeFilter}
+      defaultGrade={defaultGrade}
       defaultSubject={defaultSubject}
       defaultChapter={defaultChapter}
       defaultLesson={defaultLesson}
-      tree={tree}
+      tree={allTree}
       onClose={() => setAddOpen(false)}
     />}
 
     {createOpen && <CreateExamModal
       all={all}
-      tree={tree}
-      activeScope={scope}
+      subjects={subjects}
+      initialGrade={gradeFilter}
+      initialSubject={subjectFilter}
+      activeScope={effectiveScope}
       pickedIds={livePicked}
       onClose={() => setCreateOpen(false)}
     />}
@@ -255,9 +308,24 @@ export function Bank() {
   </div>
 }
 
+function SubjectPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return <div class="field">
+    <span>{t('bank.subject')}</span>
+    <div class="chips bank-subj-chips">
+      {KHTN_SUBJECTS.map(s => <button key={s} type="button" aria-pressed={value === s} onClick={() => onChange(s)}>{s}</button>)}
+    </div>
+    <input type="text" value={value} aria-label={t('bank.subject')} placeholder={t('bank.subjectCustomPh')} onInput={e => onChange(e.currentTarget.value)} />
+  </div>
+}
+
 function BankCard({ q, checked, onToggle, onDelete }: { q: BankQuestion; checked: boolean; onToggle: () => void; onDelete: () => void }) {
   const html = useMemo(() => resolvePreviewHtml(q), [q])
-  const path = [q.chapter || t('bank.uncategorized'), q.lesson].filter(Boolean).join(' · ')
+  const path = [
+    q.grade ? t('bank.gradeN', { n: q.grade }) : '',
+    q.subject,
+    q.chapter || t('bank.uncategorized'),
+    q.lesson,
+  ].filter(Boolean).join(' · ')
   return <article class={`bank-card${checked ? ' picked' : ''}`}>
     <header class="bank-card-head">
       <button type="button" class="bank-chk" role="checkbox" aria-checked={checked} aria-label={t('question')} onClick={onToggle}>
@@ -294,14 +362,16 @@ function RenameModal({ target, onClose, onDone }: {
   </Modal>
 }
 
-function ImportModal({ initialFile, defaultSubject, defaultChapter, defaultLesson, tree, onClose }: {
+function ImportModal({ initialFile, defaultGrade, defaultSubject, defaultChapter, defaultLesson, tree, onClose }: {
   initialFile: File | null
+  defaultGrade: BankGrade
   defaultSubject: string
   defaultChapter: string
   defaultLesson: string
   tree: ChapterNode[]
   onClose: () => void
 }) {
+  const [grade, setGrade] = useState<BankGrade>(defaultGrade || '10')
   const [subject, setSubject] = useState(defaultSubject)
   const [chapter, setChapter] = useState(defaultChapter)
   const [lesson, setLesson] = useState(defaultLesson)
@@ -312,7 +382,7 @@ function ImportModal({ initialFile, defaultSubject, defaultChapter, defaultLesso
   const readFile = async (f: File) => {
     setBusy(true)
     try {
-      const items = await extractBankFromDocx(f, { subject, chapter, lesson })
+      const items = await extractBankFromDocx(f, { grade, subject, chapter, lesson })
       if (!items.length) { docError(new Error('noQuestions')); setParsed([]); setFileName(''); return }
       setParsed(items)
       setFileName(f.name)
@@ -339,7 +409,7 @@ function ImportModal({ initialFile, defaultSubject, defaultChapter, defaultLesso
   const save = () => {
     if (!parsed.length) return
     const s = subject.trim(), ch = chapter.trim(), ls = lesson.trim()
-    saveBankItems(parsed.map(q => ({ ...q, subject: s, chapter: ch, lesson: ls })))
+    saveBankItems(parsed.map(q => ({ ...q, grade, subject: s, chapter: ch, lesson: ls })))
     toast(t('bank.importDone', { n: parsed.length }), 'ok')
     onClose()
   }
@@ -353,7 +423,11 @@ function ImportModal({ initialFile, defaultSubject, defaultChapter, defaultLesso
       {fileName || t('bank.importPick')}
     </Btn>
     {parsed.length > 0 && <div class="note"><span>{t('bank.importParsed', { total: parsed.length, ...counts })}</span></div>}
-    <Field label={t('bank.subject')}><input type="text" value={subject} placeholder={t('exam.subjectPh')} onInput={e => setSubject(e.currentTarget.value)} /></Field>
+    <div class="field">
+      <span>{t('bank.grade')}</span>
+      <Seg label={t('bank.grade')} value={grade || '10'} onChange={g => setGrade(g)} options={BANK_GRADES.map(g => [g, t('bank.gradeN', { n: g })] as [BankGrade, string])} />
+    </div>
+    <SubjectPicker value={subject} onChange={setSubject} />
     <div class="pair">
       <Field label={t('bank.chapter')}>
         <input type="text" list="bank-ch-list" value={chapter} placeholder={t('bank.chapterPh')} onInput={e => setChapter(e.currentTarget.value)} />
@@ -367,8 +441,9 @@ function ImportModal({ initialFile, defaultSubject, defaultChapter, defaultLesso
   </Modal>
 }
 
-function AddModal({ defaultType, defaultSubject, defaultChapter, defaultLesson, tree, onClose }: {
+function AddModal({ defaultType, defaultGrade, defaultSubject, defaultChapter, defaultLesson, tree, onClose }: {
   defaultType: BankType
+  defaultGrade: BankGrade
   defaultSubject: string
   defaultChapter: string
   defaultLesson: string
@@ -376,6 +451,7 @@ function AddModal({ defaultType, defaultSubject, defaultChapter, defaultLesson, 
   onClose: () => void
 }) {
   const [type, setType] = useState<BankType>(defaultType)
+  const [grade, setGrade] = useState<BankGrade>(defaultGrade || '10')
   const [subject, setSubject] = useState(defaultSubject)
   const [chapter, setChapter] = useState(defaultChapter)
   const [lesson, setLesson] = useState(defaultLesson)
@@ -394,17 +470,17 @@ function AddModal({ defaultType, defaultSubject, defaultChapter, defaultLesson, 
   const previewHtml = useMemo(() => {
     if (!stem.trim()) return ''
     try {
-      return createManualBankQuestion({ type, subject, chapter, lesson, stem, options: opts, answer }).previewHtml
+      return createManualBankQuestion({ type, grade, subject, chapter, lesson, stem, options: opts, answer }).previewHtml
     } catch {
       return ''
     }
-  }, [type, subject, chapter, lesson, stem, opts, answer])
+  }, [type, grade, subject, chapter, lesson, stem, opts, answer])
 
   const save = () => {
     if (!stem.trim()) return toast(t('bank.errStem'), 'bad')
     if (type !== 'sa' && opts.some(o => !o.trim())) return toast(t('bank.errOptions'), 'bad')
     if (type === 'sa' && !cleanNum(ansSa)) return toast(t('bank.errAnswer'), 'bad')
-    const q = createManualBankQuestion({ type, subject, chapter, lesson, stem, options: opts, answer })
+    const q = createManualBankQuestion({ type, grade, subject, chapter, lesson, stem, options: opts, answer })
     saveBankItems([q])
     toast(t('bank.added'), 'ok')
     onClose()
@@ -420,11 +496,15 @@ function AddModal({ defaultType, defaultSubject, defaultChapter, defaultLesson, 
       <span>{t('bank.qType')}</span>
       <Seg label={t('bank.qType')} value={type} onChange={setType} options={[['mc', t('bank.typeMc')], ['tf', t('bank.typeTf')], ['sa', t('bank.typeSa')]]} />
     </div>
+    <div class="field">
+      <span>{t('bank.grade')}</span>
+      <Seg label={t('bank.grade')} value={grade || '10'} onChange={g => setGrade(g)} options={BANK_GRADES.map(g => [g, t('bank.gradeN', { n: g })] as [BankGrade, string])} />
+    </div>
+    <SubjectPicker value={subject} onChange={setSubject} />
     <div class="pair">
       <Field label={t('bank.chapter')}><input type="text" list="bank-add-ch" value={chapter} placeholder={t('bank.chapterPh')} onInput={e => setChapter(e.currentTarget.value)} /></Field>
       <Field label={t('bank.lesson')}><input type="text" list="bank-add-ls" value={lesson} placeholder={t('bank.lessonPh')} onInput={e => setLesson(e.currentTarget.value)} /></Field>
     </div>
-    <Field label={t('bank.subject')}><input type="text" value={subject} placeholder={t('exam.subjectPh')} onInput={e => setSubject(e.currentTarget.value)} /></Field>
     <Field label={t('bank.stem')}>
       <textarea rows={3} value={stem} placeholder={t('bank.stemPh')} onInput={e => setStem(e.currentTarget.value)} />
     </Field>
@@ -475,25 +555,38 @@ function AddModal({ defaultType, defaultSubject, defaultChapter, defaultLesson, 
 
 const scopeKey = (ch: string, ls: string) => `${ch}\u0000${ls}`
 
-function CreateExamModal({ all, tree, activeScope, pickedIds, onClose }: {
+function CreateExamModal({ all, subjects, initialGrade, initialSubject, activeScope, pickedIds, onClose }: {
   all: BankQuestion[]
-  tree: ChapterNode[]
+  subjects: string[]
+  initialGrade: GradeFilter
+  initialSubject: string
   activeScope: Scope
   pickedIds: Set<string>
   onClose: () => void
 }) {
   const [mode, setMode] = useState<'random' | 'picked'>(pickedIds.size > 0 ? 'picked' : 'random')
+  const [grade, setGrade] = useState<GradeFilter>(initialGrade)
+  const [subjectPick, setSubjectPick] = useState(initialSubject)
   const [name, setName] = useState(t('bank.defaultExamName'))
-  const [subject, setSubject] = useState(all[0]?.subject ?? '')
+  const [subject, setSubject] = useState(() => {
+    const s = initialSubject || all[0]?.subject || ''
+    return initialGrade !== 'all' && s && !s.includes(initialGrade) ? `${s} ${initialGrade}` : s
+  })
   const [minutes, setMinutes] = useState(50)
   const [presetId, setPresetId] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const allKeys = useMemo(() => {
-    const ks: string[] = []
-    for (const ch of tree) for (const ls of ch.lessons) ks.push(scopeKey(ch.chapter, ls.lesson))
+  const filteredAll = useMemo(
+    () => all.filter(q => matchesGrade(q, grade) && matchesSubject(q, subjectPick)),
+    [all, grade, subjectPick],
+  )
+  const tree = useMemo(() => buildTree(filteredAll), [filteredAll])
+
+  const allKeysFor = (nodes: ChapterNode[]) => {
+    const ks = new Set<string>()
+    for (const ch of nodes) for (const ls of ch.lessons) ks.add(scopeKey(ch.chapter, ls.lesson))
     return ks
-  }, [tree])
+  }
 
   const [checkedScopes, setCheckedScopes] = useState<Set<string>>(() => {
     const initial = new Set<string>()
@@ -505,17 +598,39 @@ function CreateExamModal({ all, tree, activeScope, pickedIds, onClose }: {
         if (match) initial.add(scopeKey(ch.chapter, ls.lesson))
       }
     }
-    return initial.size ? initial : new Set(allKeys)
+    return initial.size ? initial : allKeysFor(tree)
   })
 
+  const updateMetaFilter = (nextGrade: GradeFilter, nextSubj: string) => {
+    setGrade(nextGrade)
+    setSubjectPick(nextSubj)
+    const nextItems = all.filter(q => matchesGrade(q, nextGrade) && matchesSubject(q, nextSubj))
+    const nextTree = buildTree(nextItems)
+    setCheckedScopes(allKeysFor(nextTree))
+    const mcLen = nextItems.filter(q => q.type === 'mc').length
+    const tfLen = nextItems.filter(q => q.type === 'tf').length
+    const saLen = nextItems.filter(q => q.type === 'sa').length
+    const p = PRESETS.find(x => x.id === presetId)
+    if (p) {
+      setN1(Math.min(p.struct.n1, mcLen))
+      setN2(Math.min(p.struct.n2, tfLen))
+      setN3(Math.min(p.struct.n3, saLen))
+    } else {
+      setN1(v => Math.min(v, mcLen))
+      setN2(v => Math.min(v, tfLen))
+      setN3(v => Math.min(v, saLen))
+    }
+    if (nextSubj) setSubject(nextGrade !== 'all' && !nextSubj.includes(nextGrade) ? `${nextSubj} ${nextGrade}` : nextSubj)
+  }
+
   const pool = useMemo(() => {
-    const items = all.filter(q => checkedScopes.has(scopeKey(q.chapter, q.lesson)))
+    const items = filteredAll.filter(q => checkedScopes.has(scopeKey(q.chapter, q.lesson)))
     return {
       mc: items.filter(q => q.type === 'mc'),
       tf: items.filter(q => q.type === 'tf'),
       sa: items.filter(q => q.type === 'sa'),
     }
-  }, [all, checkedScopes])
+  }, [filteredAll, checkedScopes])
 
   const [n1, setN1] = useState(() => Math.min(12, pool.mc.length))
   const [n2, setN2] = useState(() => Math.min(4, pool.tf.length))
@@ -600,6 +715,24 @@ function CreateExamModal({ all, tree, activeScope, pickedIds, onClose }: {
     <Seg value={mode} onChange={setMode} options={[['random', t('bank.modeRandom')], ['picked', `${t('bank.modePicked')} (${pickedList.length})`]]} />
 
     {mode === 'random' ? <>
+      <div class="pair">
+        <div class="field">
+          <span>{t('bank.grade')}</span>
+          <Seg
+            label={t('bank.grade')}
+            value={grade}
+            onChange={g => updateMetaFilter(g, subjectPick)}
+            options={[['all', t('bank.allGrades')], ['10', '10'], ['11', '11'], ['12', '12']]}
+          />
+        </div>
+        <Field label={t('bank.subject')}>
+          <select aria-label={t('bank.subject')} value={subjectPick} onChange={e => updateMetaFilter(grade, e.currentTarget.value)}>
+            <option value="">{t('bank.allSubjects')}</option>
+            {subjects.map(s => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </Field>
+      </div>
+
       <Field label={t('de.preset')}>
         <select aria-label={t('de.preset')} value={presetId} onChange={e => applyPresetChoice(e.currentTarget.value)}>
           <option value="">{t('de.presetCustom')}</option>
@@ -622,7 +755,7 @@ function CreateExamModal({ all, tree, activeScope, pickedIds, onClose }: {
       <div class="field">
         <span>{t('bank.scope')}</span>
         <div class="bank-scopes">
-          {tree.map(ch => <div class="bank-scope-ch" key={ch.chapter || '__none__'}>
+          {tree.length === 0 ? <small>{t('bank.emptyFilter')}</small> : tree.map(ch => <div class="bank-scope-ch" key={ch.chapter || '__none__'}>
             <b>{ch.chapter || t('bank.uncategorized')}</b>
             {ch.lessons.map(ls => {
               const k = scopeKey(ch.chapter, ls.lesson)

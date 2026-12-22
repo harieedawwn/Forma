@@ -6,11 +6,11 @@ const inner = (e: Element | undefined) => e ? kids(e).map(k => conv(k)).join('')
 const part = (e: Element, n: string) => row(inner(child(e, n)))
 const ACC: Record<string, string> = { '\u0302': '^', '\u0303': '~', '\u0304': '¯', '\u0305': '¯', '\u0307': '˙', '\u0308': '¨', '\u20D7': '→', '\u20D6': '←', '\u0306': '˘', '\u030C': 'ˇ', '\u0301': '´', '\u0300': '`' }
 
-function text(s: string, plain: boolean): string {
+function text(s: string, plain: boolean, bold = false): string {
   let o = ''
   for (const m of s.matchAll(/(\d+(?:[.,]\d+)*)|([\p{L}\u2200-\u220F∞]+)|(\s+)|(.)/gsu)) {
     if (m[1]) o += `<mn>${m[1]}</mn>`
-    else if (m[2]) o += plain || (m[2].length > 1 && /[^\x00-\x7F]/.test(m[2]) && /[à-ỹđ]/i.test(m[2])) ? `<mtext>${esc(m[2])}</mtext>` : [...m[2]].map(c => c === '∞' ? '<mi mathvariant="normal">∞</mi>' : `<mi>${esc(c)}</mi>`).join('')
+    else if (m[2]) o += plain || (m[2].length > 1 && /[^\x00-\x7F]/.test(m[2]) && /[à-ỹđ]/i.test(m[2])) ? `<mtext>${esc(m[2])}</mtext>` : [...m[2]].map(c => c === '∞' ? '<mi mathvariant="normal">∞</mi>' : `<mi${bold ? ' mathvariant="bold"' : ''}>${esc(c)}</mi>`).join('')
     else if (m[3]) o += '<mspace width="0.25em"/>'
     else o += `<mo${/[()[\]{}|]/.test(m[4]) ? ' stretchy="false"' : ''}>${m[4] === '-' ? '−' : esc(m[4])}</mo>`
   }
@@ -18,7 +18,7 @@ function text(s: string, plain: boolean): string {
 }
 function conv(e: Element, forcePlain = false): string {
   switch (e.localName) {
-    case 'r': { const p = child(e, 'rPr'), plain = forcePlain || !!(p && (child(p, 'nor') || v(child(p, 'sty')) === 'p')); return kids(e).filter(k => k.localName === 't').map(k => text(k.textContent ?? '', plain)).join('') }
+    case 'r': { const p = kids(e).find(k => k.localName === 'rPr' && k.namespaceURI === e.namespaceURI), st = v(child(p, 'sty')), plain = forcePlain || !!(p && (child(p, 'nor') || st === 'p')), bold = st === 'b'; return kids(e).filter(k => k.localName === 't').map(k => text(k.textContent ?? '', plain, bold)).join('') }
     case 'f': { const t = v(child(child(e, 'fPr'), 'type')); return t === 'lin' ? row(part(e, 'num') + '<mo>/</mo>' + part(e, 'den')) : `<mfrac${t === 'noBar' ? ' linethickness="0"' : ''}>${part(e, 'num')}${part(e, 'den')}</mfrac>` }
     case 'rad': { const d = child(e, 'deg'); return d && kids(d).some(k => k.localName !== 'ctrlPr') ? `<mroot>${part(e, 'e')}${part(e, 'deg')}</mroot>` : `<msqrt>${inner(child(e, 'e'))}</msqrt>` }
     case 'sSup': return `<msup>${part(e, 'e')}${part(e, 'sup')}</msup>`

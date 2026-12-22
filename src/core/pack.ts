@@ -36,7 +36,9 @@ export async function gunzip(u: Uint8Array): Promise<Pack> {
     p.bank = p.bank
       .filter((q: any) => str(q?.id) && ['mc', 'tf', 'sa'].includes(q?.type) && str(q?.blocksXml))
       .map((q: any): BankQuestion => ({
-        id: q.id, type: q.type, subject: str(q.subject) ? q.subject : '', chapter: str(q.chapter) ? q.chapter : '',
+        id: q.id, type: q.type,
+        grade: q.grade === '10' || q.grade === '11' || q.grade === '12' ? q.grade : '',
+        subject: str(q.subject) ? q.subject : '', chapter: str(q.chapter) ? q.chapter : '',
         lesson: str(q.lesson) ? q.lesson : '', answer: str(q.answer) ? q.answer : '',
         blocksXml: q.blocksXml, media: decodeMedia(q.media),
         previewHtml: str(q.previewHtml) ? q.previewHtml : '', searchText: str(q.searchText) ? q.searchText : '',

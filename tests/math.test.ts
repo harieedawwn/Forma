@@ -155,12 +155,207 @@ describe('MathType OLE (MTEF v5) và cơ chế giữ ảnh an toàn', () => {
     expect(ml).toContain('<mi>b</mi>')
   })
 
-  it('trả về null an toàn khi gặp MTEF hỏng hoặc template chưa hỗ trợ', () => {
+  it('trả về null an toàn khi gặp MTEF hỏng hoặc template chưa hỗ trợ hoặc PUA lạ', () => {
     const doc = emptyDoc()
     expect(oleToOmml(new Uint8Array([1, 2, 3, 4]), doc)).toBeNull()
     // MTEF v5 với template lạ (selector = 99) -> phải từ chối để giữ ảnh WMF/EMF gốc
     const badMtef = new Uint8Array([5, 1, 1, 5, 0, 0, 1, 3, 0, 99, 0, 0, 0, 0])
     expect(mtefToOmml(badMtef, doc)).toBeNull()
+    // Ký tự PUA không xác định (0xE123) -> giữ ảnh fallback
+    const badPua = new Uint8Array([5, 1, 1, 5, 0, 0, 1, 2, 0, 131, 0x23, 0xe1, 0])
+    expect(mtefToOmml(badPua, doc)).toBeNull()
+  })
+
+  it('giữ đúng ký tự MT Extra (ℓ, ℏ), Symbol PUA (α, °, Ω) và dọn khoảng trắng quanh toán tử, dấu phẩy', () => {
+    const mtef = (body: number[]) => new Uint8Array([5, 1, 1, 5, 0, 0x4d, 0x54, 0, 1, ...body, 0])
+    const cstr = (s: string) => [...s].map(c => c.charCodeAt(0)).concat(0)
+    const fontDef = (enc: number, name: string) => [17, enc, ...cstr(name)]
+    const ch16 = (tf: number, code: number) => [2, 0, 128 + tf, code & 0xff, (code >> 8) & 0xff]
+    const chNoMt8 = (tf: number, fp: number) => [2, 0x24, 128 + tf, fp]
+    const line = (body: number[]) => [1, 0, ...body, 0]
+
+    const doc = emptyDoc()
+
+    // 1) "ℓ = 35,0 cm" với FONT_DEF "MT Extra" (typeface = -1, NO_MTCODE fp=0x6C) và khoảng trắng quanh "="
+    const ellEq = mtef([
+      ...fontDef(4, 'MT Extra'),
+      ...chNoMt8(-1, 0x6c), // ℓ từ MT Extra
+      ...ch16(6, 0xef02), // thin space trước =
+      ...ch16(6, 0x003d), // =
+      ...ch16(6, 0xef02), // thin space sau =
+      ...ch16(8, 0x0033), ...ch16(8, 0x0035), ...ch16(8, 0x002c), ...ch16(8, 0x0030), // 35,0
+      ...ch16(1, 0x0020), ...ch16(1, 0x0063), ...ch16(1, 0x006d), // " cm"
+    ])
+    const omEll = mtefToOmml(ellEq, doc)!
+    expect(omEll).toBeTruthy()
+    const ellText = omEll.textContent ?? ''
+    expect(ellText).toBe('ℓ=35,0 cm')
+    expect(ellText).not.toContain('l=')
+
+    // 2) "α ," có khoảng trắng thừa trước dấu phẩy + Windows Symbol PUA (° và Ω) + ℏ từ fnMTEXTRA (tf=11)
+    const symEq = mtef([
+      ...ch16(4, 0xf061), // α (Symbol PUA)
+      ...ch16(6, 0xef02), // thin space thừa trước dấu phẩy
+      ...ch16(1, 0x002c), // ,
+      ...ch16(1, 0x0020),
+      ...ch16(8, 0x0039), ...ch16(8, 0x0030), ...ch16(6, 0xf0b0), // 90°
+      ...ch16(1, 0x0020),
+      ...ch16(5, 0xf057), // Ω
+      ...chNoMt8(11, 0x68), // ℏ (MT Extra)
+    ])
+    const omSym = mtefToOmml(symEq, doc)!
+    expect(omSym).toBeTruthy()
+    const symText = omSym.textContent ?? ''
+    expect(symText).toContain('α,')
+    expect(symText).not.toContain('α ,')
+    expect(symText).toContain('90°')
+    expect(symText).toContain('Ω')
+    expect(symText).toContain('ℏ')
+
+    // 3) "| e_c |= B ℓ v ." với dấu | tách rời và khoảng trắng thừa -> <m:d beg="|" end="|"> sạch + Bℓv.
+    const absLoose = mtef([
+      ...ch16(6, 0x007c), // |
+      ...ch16(6, 0xef02), // space thừa bên trong |
+      ...ch16(3, 0x0065), // e
+      3, 0, 30, 0, 0, ...line(ch16(3, 0x0063)), 0, // _c
+      ...ch16(6, 0xef02), // space thừa trước |
+      ...ch16(6, 0x007c), // |
+      ...ch16(6, 0x003d), // =
+      ...ch16(6, 0xef02),
+      ...ch16(3, 0x0042), // B
+      ...ch16(6, 0xef01), // 1pt kerning nudge
+      ...chNoMt8(11, 0x6c), // ℓ
+      ...ch16(6, 0xef01),
+      ...ch16(3, 0x0076), // v
+      ...ch16(6, 0xef02), // space thừa trước dấu chấm
+      ...ch16(1, 0x002e), // .
+    ])
+    const omAbs = mtefToOmml(absLoose, doc)!
+    expect(omAbs).toBeTruthy()
+    const dels = omAbs.getElementsByTagNameNS(M, 'd')
+    expect(dels.length).toBe(1)
+    expect(dels[0].getElementsByTagNameNS(M, 'begChr')[0].getAttributeNS(M, 'val')).toBe('|')
+    expect(dels[0].getElementsByTagNameNS(M, 'endChr')[0].getAttributeNS(M, 'val')).toBe('|')
+    expect(dels[0].textContent).toBe('ec')
+    const absXml = new XMLSerializer().serializeToString(omAbs)
+    expect(absXml).toContain('=Bℓv.')
+    expect(absXml).not.toContain(' .')
+
+    // 4) Template tmBAR (sel=4) có ký tự trang trí '|' trước slot LINE vẫn giữ đúng nội dung trong <m:d>
+    const absTmpl = mtef([
+      3, 0, 4, 3, 0, // TMPL tmBAR, var=3 (trái+phải)
+      ...ch16(6, 0x007c), // ký tự trang trí '|'
+      ...line([...ch16(3, 0x0078)]), // slot nội dung 'x'
+      ...ch16(6, 0x007c), // ký tự trang trí '|'
+      0,
+    ])
+    const omTmpl = mtefToOmml(absTmpl, doc)!
+    expect(omTmpl).toBeTruthy()
+    expect(omTmpl.getElementsByTagNameNS(M, 'd').length).toBe(1)
+    expect(omTmpl.textContent).toBe('x')
+
+    // 5) Ký hiệu hạt nhân ²³⁸₉₄Pu bằng prescript (sel=32, var=1 tvSU_PRECEDES) -> <m:sPre>
+    const nuclear = mtef([
+      3, 0, 32, 1, 0, // tmSUBSUP + tvSU_PRECEDES
+      ...line([...ch16(8, 0x0039), ...ch16(8, 0x0034)]), // sub: 94
+      ...line([...ch16(8, 0x0032), ...ch16(8, 0x0033), ...ch16(8, 0x0038)]), // sup: 238
+      0,
+      ...ch16(1, 0x0050), ...ch16(1, 0x0075), // Pu
+    ])
+    const omNuc = mtefToOmml(nuclear, doc)!
+    expect(omNuc).toBeTruthy()
+    const pre = omNuc.getElementsByTagNameNS(M, 'sPre')
+    expect(pre.length).toBe(1)
+    expect(pre[0].getElementsByTagNameNS(M, 'sub')[0].textContent).toBe('94')
+    expect(pre[0].getElementsByTagNameNS(M, 'sup')[0].textContent).toBe('238')
+    expect(pre[0].getElementsByTagNameNS(M, 'e')[0].textContent).toBe('Pu')
+    expect(ommlToMathml(omNuc)).toContain('<mmultiscripts>')
+  })
+
+  it('tuân thủ quy ước KHTN: biến 1 chữ cái nghiêng, đơn vị/hàm/Hóa-Sinh đứng, và có <w:rPr> Cambria Math', () => {
+    const mtef = (body: number[]) => new Uint8Array([5, 1, 1, 5, 0, 0x4d, 0x54, 0, 1, ...body, 0])
+    const ch16 = (tf: number, code: number) => [2, 0, 128 + tf, code & 0xff, (code >> 8) & 0xff]
+    const line = (body: number[]) => [1, 0, ...body, 0]
+    const isUprightRun = (r: Element) => {
+      const mPr = Array.from(r.childNodes).find((n): n is Element => n.nodeType === 1 && (n as Element).namespaceURI === M && (n as Element).localName === 'rPr')
+      return !!(mPr && (mPr.getElementsByTagNameNS(M, 'nor').length || mPr.getElementsByTagNameNS(M, 'sty')[0]?.getAttributeNS(M, 'val') === 'p'))
+    }
+    const hasCambriaWPr = (r: Element) => {
+      const wPr = Array.from(r.childNodes).find((n): n is Element => n.nodeType === 1 && (n as Element).namespaceURI === W && (n as Element).localName === 'rPr')
+      const rf = wPr?.getElementsByTagNameNS(W, 'rFonts')[0]
+      return rf?.getAttributeNS(W, 'ascii') === 'Cambria Math'
+        && rf?.getAttributeNS(W, 'hAnsi') === 'Cambria Math'
+        && rf?.getAttributeNS(W, 'eastAsia') === 'Times New Roman'
+        && rf?.getAttributeNS(W, 'cs') === 'Times New Roman'
+    }
+
+    const doc = emptyDoc()
+
+    // 1) Biến 1 chữ cái độc lập (m, v, t, g, l, k, A, x, Q, T, I, U, R, B, e, ℓ) kể cả nhập ở kiểu Text (tf=1) vẫn xuất nghiêng toán học + Cambria Math
+    for (const sym of ['m', 'v', 't', 'g', 'l', 'k', 'A', 'x', 'Q', 'T', 'I', 'U', 'R', 'B', 'e', 'ℓ']) {
+      const om = mtefToOmml(mtef(ch16(1, sym.charCodeAt(0))), doc)!
+      const runs = Array.from(om.getElementsByTagNameNS(M, 'r'))
+      expect(runs.length, sym).toBe(1)
+      expect(isUprightRun(runs[0]), sym).toBe(false)
+      expect(hasCambriaWPr(runs[0]), sym).toBe(true)
+    }
+
+    // 2) Đơn vị vật lí sau số (cm, m/s, rad/s, s, kg, Hz, Ω, °C, J, W, N, V, A) đứng; biến đứng trước "=" nghiêng
+    const phys = mtefToOmml(mtef([
+      ...ch16(1, 'v'.charCodeAt(0)), // v nhập bằng Text -> phải về nghiêng
+      ...ch16(6, '='.charCodeAt(0)),
+      ...ch16(8, '1'.charCodeAt(0)), ...ch16(8, '0'.charCodeAt(0)),
+      ...ch16(3, ' '.charCodeAt(0)), ...ch16(3, 'm'.charCodeAt(0)), ...ch16(3, '/'.charCodeAt(0)), ...ch16(3, 's'.charCodeAt(0)), // m/s nhập bằng Variable -> phải về đứng
+    ]), doc)!
+    const physRuns = Array.from(phys.getElementsByTagNameNS(M, 'r'))
+    expect(physRuns.every(hasCambriaWPr)).toBe(true)
+    const vRun = physRuns.find(r => (r.textContent ?? '').includes('v'))!
+    const unitRun = physRuns.find(r => (r.textContent ?? '').includes('m/s'))!
+    expect(isUprightRun(vRun)).toBe(false)
+    expect(isUprightRun(unitRun)).toBe(true)
+
+    // Đơn vị 1 chữ cái sau số có dấu cách (t = 5 s) đứng, nhưng 2m (nhân đại số không dấu cách) giữ nghiêng
+    const timeOm = mtefToOmml(mtef([
+      ...ch16(3, 't'.charCodeAt(0)), ...ch16(6, '='.charCodeAt(0)),
+      ...ch16(8, '5'.charCodeAt(0)), ...ch16(3, ' '.charCodeAt(0)), ...ch16(3, 's'.charCodeAt(0)),
+    ]), doc)!
+    const sRun = Array.from(timeOm.getElementsByTagNameNS(M, 'r')).find(r => r.textContent?.trim() === 's')!
+    expect(isUprightRun(sRun)).toBe(true)
+
+    const algOm = latexToOmml('W = 2mv^2', doc)!
+    expect(Array.from(algOm.getElementsByTagNameNS(M, 'r')).every(r => !isUprightRun(r) && hasCambriaWPr(r))).toBe(true)
+
+    // 3) Hóa học & Sinh học: H₂SO₄, Fe²⁺, mũi tên ⇌ / → / ↑ / ↓, t°, mạch ADN 5' → 3'
+    const chemOm = latexToOmml(String.raw`\ce{H2SO4} + \ce{Fe^{2+}} \rightleftharpoons \ce{H2 ^}`, doc)!
+    const chemRuns = Array.from(chemOm.getElementsByTagNameNS(M, 'r'))
+    expect(chemRuns.every(hasCambriaWPr)).toBe(true)
+    for (const elSym of ['H', 'S', 'O', 'Fe']) {
+      const r = chemRuns.find(x => x.textContent === elSym)!
+      expect(r, elSym).toBeTruthy()
+      expect(isUprightRun(r), elSym).toBe(true)
+    }
+    expect(chemOm.textContent).toContain('⇌')
+    expect(chemOm.textContent).toContain('↑')
+
+    // Hóa học từ LaTeX thuần không dùng \ce (H_2SO_4 và Fe^{2+} và t^\circ) cũng tự chuẩn hóa đứng
+    const rawChem = latexToOmml(String.raw`H_2SO_4,\ Fe^{2+},\ t^\circ`, doc)!
+    const rawChemRuns = Array.from(rawChem.getElementsByTagNameNS(M, 'r'))
+    expect(isUprightRun(rawChemRuns.find(r => r.textContent === 'H')!)).toBe(true)
+    expect(isUprightRun(rawChemRuns.find(r => r.textContent === 'Fe')!)).toBe(true)
+    expect(isUprightRun(rawChemRuns.find(r => r.textContent === 't')!)).toBe(true)
+
+    // Sinh học: mạch ADN 5' → 3'
+    const dnaOm = latexToOmml(String.raw`5' \to 3'`, doc)!
+    expect(dnaOm.textContent).toBe('5′→3′')
+    expect(Array.from(dnaOm.getElementsByTagNameNS(M, 'r')).every(hasCambriaWPr)).toBe(true)
+
+    // Hàm toán học (sin, cos, tan, log, ln) trong MTEF Variable style vẫn xuất đứng
+    const fnOm = mtefToOmml(mtef([
+      ...ch16(3, 's'.charCodeAt(0)), ...ch16(3, 'i'.charCodeAt(0)), ...ch16(3, 'n'.charCodeAt(0)),
+      3, 0, 1, 3, 0, ...line([ch16(3, 'x'.charCodeAt(0))].flat()), 0,
+    ]), doc)!
+    const sinRun = Array.from(fnOm.getElementsByTagNameNS(M, 'r')).find(r => r.textContent === 'sin')!
+    expect(isUprightRun(sinRun)).toBe(true)
   })
 })
 

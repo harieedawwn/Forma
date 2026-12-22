@@ -25,11 +25,13 @@ async function makeDocxWithImage(stem: string, pngBytes: Uint8Array): Promise<Ui
 describe('Kho câu hỏi (Personal Question Bank)', () => {
   it('trích xuất đề mẫu sang kho, ghép lại thành .docx và đọc lại đủ 3 phần, đáp án, OMML', async () => {
     const items = await extractBankFromDocx(await sampleDocx(), {
-      subject: 'Vật lí 10',
+      grade: '10',
+      subject: 'Vật lí',
       chapter: 'Chương 1. Động học',
       lesson: 'Bài 1. Chuyển động',
     })
     expect(items.length).toBe(11)
+    expect(items[0].grade).toBe('10')
     const mc = items.filter(q => q.type === 'mc')
     const tf = items.filter(q => q.type === 'tf')
     const sa = items.filter(q => q.type === 'sa')

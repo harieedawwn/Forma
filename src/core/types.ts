@@ -59,10 +59,12 @@ export interface Student { sbd: string; name: string }
 export interface ClassRoom { id: string; name: string; students: Student[] }
 
 export type BankType = 'mc' | 'tf' | 'sa'
+export type BankGrade = '10' | '11' | '12' | ''
 export interface BankMedia { ext: string; data: Uint8Array }
 export interface BankQuestion {
   id: string
   type: BankType
+  grade?: BankGrade
   subject: string
   chapter: string
   lesson: string
