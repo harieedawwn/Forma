@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { CircleAlert, Download, FileDown, FileUp, Lock, LockOpen, Pin, Printer, Shuffle, Sheet, ScanQrCode } from 'lucide-preact'
+import { BookOpen, CircleAlert, Download, FileDown, FileUp, Lock, LockOpen, Pin, Printer, Shuffle, Sheet, ScanQrCode } from 'lucide-preact'
 import type { Exam, Key } from '../core/types'
 import type { Question, Warn } from '../core/docx'
 import { cleanNum } from '../core/docx'
@@ -9,7 +9,7 @@ import { parseCsv, readXlsx } from '../core/xlsx'
 import { autoScore } from '../core/score'
 import { matchPreset, PRESETS } from '../core/presets'
 import { docBusy, docState, examHtml, exportOrigin, importDoc, loadDoc, packZip, reshuffle } from '../store/doc'
-import { applyExamPreset, papers, patchExam, saveExam, toast } from '../store/state'
+import { applyExamPreset, go, papers, patchExam, saveExam, toast } from '../store/state'
 import { printPage, saveFile } from '../core/platform'
 import { t, type TKey } from '../i18n'
 import { Btn, Field, Num, pickFile, Seg, Stepper, Switch, Text, useDrop } from './kit'
@@ -134,7 +134,7 @@ function KeyOnly({ e }: { e: Exam }) {
     <aside class="pane"><div class="pane-body"><Info e={e} />
       <PresetPicker e={e} />
       <div class="group three"><Field label={t('part1')}><Num value={e.struct.n1} max={40} onSave={n => struct({ n1: Math.min(40, Math.round(n)) })} /></Field><Field label={t('part2')}><Num value={e.struct.n2} max={16} onSave={n => struct({ n2: Math.min(16, Math.round(n)) })} /></Field><Field label={t('part3')}><Num value={e.struct.n3} max={12} onSave={n => struct({ n3: Math.min(12, Math.round(n)) })} /></Field></div>
-      <div class="group"><Btn icon={<ScanQrCode size={18} />} onClick={() => setScan(true)}>{t('key.scan')}</Btn><Btn icon={<Sheet size={18} />} onClick={() => pickFile('.xlsx,.csv', false, files)}>{t('key.excel')}</Btn><Btn icon={<FileUp size={18} />} onClick={() => pickFile('.docx', false, files)}>{t('key.word')}</Btn></div>
+      <div class="group"><Btn icon={<ScanQrCode size={18} />} onClick={() => setScan(true)}>{t('key.scan')}</Btn><Btn icon={<Sheet size={18} />} onClick={() => pickFile('.xlsx,.csv', false, files)}>{t('key.excel')}</Btn><Btn icon={<FileUp size={18} />} onClick={() => pickFile('.docx', false, files)}>{t('key.word')}</Btn><Btn icon={<BookOpen size={18} />} onClick={() => go('/kho')}>{t('bank.fromBank')}</Btn></div>
     </div></aside>
     <main class={`stage${d.over ? ' over' : ''}`}><div class="keys">
       {codes.map(c => { const k = e.codes[c]; return <section class="keycard" key={c}><header><h3>{t('code')} {c}</h3><Btn kind="quiet" onClick={() => { const x = { ...e.codes }; delete x[c]; patchExam({ codes: x }) }}>{t('delete')}</Btn></header>

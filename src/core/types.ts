@@ -57,3 +57,19 @@ export interface Reading {
 export interface Paper extends Reading { id: string; examId: string; at: number; sheet: string; checked?: boolean; hasImage: boolean }
 export interface Student { sbd: string; name: string }
 export interface ClassRoom { id: string; name: string; students: Student[] }
+
+export type BankType = 'mc' | 'tf' | 'sa'
+export interface BankMedia { ext: string; data: Uint8Array }
+export interface BankQuestion {
+  id: string
+  type: BankType
+  subject: string
+  chapter: string
+  lesson: string
+  answer: string
+  blocksXml: string
+  media?: Record<string, BankMedia>
+  previewHtml: string
+  searchText: string
+  createdAt: number
+}

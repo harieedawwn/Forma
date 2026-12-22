@@ -1,10 +1,17 @@
-/** Kho lưu trên máy. store: exams, papers, classes, sheets, docs (file Word gốc), images (ảnh phiếu đã nắn). */
-const STORES = ['exams', 'papers', 'classes', 'sheets', 'docs', 'images'] as const
+/** Kho lưu trên máy. store: exams, papers, classes, sheets, docs (file Word gốc), images (ảnh phiếu đã nắn), bank (kho câu hỏi). */
+const STORES = ['exams', 'papers', 'classes', 'sheets', 'docs', 'images', 'bank'] as const
 export type Store = (typeof STORES)[number]
 let conn: Promise<IDBDatabase> | null = null
 const open = () => conn ??= new Promise((ok, no) => {
-  const r = indexedDB.open('forma', 1)
-  r.onupgradeneeded = () => { for (const s of STORES) { const o = r.result.createObjectStore(s); if (s === 'papers') o.createIndex('exam', 'examId') } }
+  const r = indexedDB.open('forma', 2)
+  r.onupgradeneeded = () => {
+    for (const s of STORES) {
+      if (!r.result.objectStoreNames.contains(s)) {
+        const o = r.result.createObjectStore(s)
+        if (s === 'papers') o.createIndex('exam', 'examId')
+      }
+    }
+  }
   r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); conn = null }; ok(r.result) }
   r.onerror = () => { conn = null; no(r.error) }
 })

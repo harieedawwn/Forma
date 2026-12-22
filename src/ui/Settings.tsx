@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks'
 import { Download, FolderInput, Maximize, RefreshCw, Smartphone } from 'lucide-preact'
 import type { Paper } from '../core/types'
 import { gunzip, gzip } from '../core/pack'
-import { classes, customSheets, dialog, exams, setSettings, settings, toast, type Settings as S } from '../store/state'
+import { bank, classes, customSheets, dialog, exams, setSettings, settings, toast, type Settings as S } from '../store/state'
 import { db } from '../store/db'
 import { isApp, openUrl, saveFile } from '../core/platform'
 import { t } from '../i18n'
@@ -19,7 +19,7 @@ export const setCheck = (f: typeof check) => { check = f }
 
 export function Settings() {
   const s = settings.value, set = (o: Partial<S>) => setSettings(o), [busy, setBusy] = useState(false)
-  const backup = async () => { try { const ps = await db.all<Paper>('papers'); await saveFile(`Forma ${new Date().toISOString().slice(0, 10)}.forma`, await gzip({ v: 1, exams: exams.value.map(e => ({ ...e, docName: undefined })), papers: ps.map(p => ({ ...p, hasImage: false })), classes: classes.value, sheets: customSheets.value }), 'application/octet-stream') } catch { toast(t('err.any'), 'bad') } }
+  const backup = async () => { try { const ps = await db.all<Paper>('papers'); await saveFile(`Forma ${new Date().toISOString().slice(0, 10)}.forma`, await gzip({ v: 1, exams: exams.value.map(e => ({ ...e, docName: undefined })), papers: ps.map(p => ({ ...p, hasImage: false })), classes: classes.value, sheets: customSheets.value, bank: bank.value }), 'application/octet-stream') } catch { toast(t('err.any'), 'bad') } }
   const restore = () => pickFile('.forma', false, async f => { try { const p = await gunzip(new Uint8Array(await f[0].arrayBuffer())); mergePack(p); toast(t('set.restored', { n: p.exams.length }), 'ok') } catch { toast(t('err.pack'), 'bad') } })
   const look = async () => { setBusy(true); const y = await check().catch(() => false); setBusy(false); if (!y) toast(t('up.latest'), 'ok') }
   return <Modal title={t('settings')} onClose={() => { dialog.value = null }} foot={<><small class="ver">Forma {__VERSION__}</small><Btn icon={<RefreshCw size={18} />} busy={busy} onClick={look}>{t('up.check')}</Btn></>}>

@@ -4,7 +4,7 @@ import QRCode from 'qrcode'
 import type { Exam } from '../core/types'
 import { parseAnswerQr, type Bundle } from '../core/answers'
 import { Collector, gunzip, gzip, toFrames, type Pack } from '../core/pack'
-import { classes, customSheets, dialog, exam, exams, go, papers, saveClass, saveExam, savePaper, saveSheet, toast } from '../store/state'
+import { classes, customSheets, dialog, exam, exams, go, papers, saveBankItems, saveClass, saveExam, savePaper, saveSheet, toast } from '../store/state'
 import { db } from '../store/db'
 import { loadBitmap, pixels } from '../core/scan'
 import { saveFile } from '../core/platform'
@@ -55,6 +55,7 @@ export function QrScan({ title, onClose, onKeys, onPack }: { title: string; onCl
 
 export function mergePack(p: Pack) {
   p.classes.forEach(saveClass); p.sheets.forEach(saveSheet)
+  if (p.bank?.length) saveBankItems(p.bank)
   for (const e of p.exams) { const old = exams.value.find(x => x.id === e.id); saveExam(old ? { ...e, docName: old.docName, plans: old.plans ?? e.plans, locked: old.locked || e.locked } : { ...e, docName: undefined }) }
   for (const x of p.papers) savePaper({ ...x, hasImage: false }); // ảnh ở lại máy đã chụp
   if (p.papers.length) (async () => { for (const x of p.papers) if (await db.get('images', x.id)) savePaper({ ...x, hasImage: true }) })().catch(() => {})

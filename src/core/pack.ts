@@ -1,10 +1,30 @@
 /** Chuyển bài giữa hai máy: file .forma hoặc chuỗi QR chạy liên tục, không cần mạng. */
-import type { ClassRoom, Exam, Paper, Template } from './types'
+import type { BankMedia, BankQuestion, ClassRoom, Exam, Paper, Template } from './types'
 import { hash } from './rng'
-export interface Pack { v: 1; exams: Exam[]; papers: Paper[]; classes: ClassRoom[]; sheets: Template[] }
+export interface Pack { v: 1; exams: Exam[]; papers: Paper[]; classes: ClassRoom[]; sheets: Template[]; bank?: BankQuestion[] }
 
 const pipe = async (u: Uint8Array, s: CompressionStream | DecompressionStream) => new Uint8Array(await new Response(new Response(u as BodyInit).body!.pipeThrough(s as any)).arrayBuffer())
-export const gzip = (o: unknown) => pipe(new TextEncoder().encode(JSON.stringify(o)), new CompressionStream('gzip'))
+const b64 = (u: Uint8Array) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s) }
+const un64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0))
+const encodeBank = (items?: BankQuestion[]) => items?.map(q => q.media ? {
+  ...q,
+  media: Object.fromEntries(Object.entries(q.media).map(([k, v]) => [k, { ext: v.ext, data: b64(v.data) }])),
+} : q)
+const decodeMedia = (raw: unknown): Record<string, BankMedia> | undefined => {
+  if (!raw || typeof raw !== 'object') return undefined
+  const out: Record<string, BankMedia> = {}
+  for (const [k, v] of Object.entries(raw as Record<string, any>)) {
+    if (!v || typeof v.ext !== 'string') continue
+    if (typeof v.data === 'string') out[k] = { ext: v.ext, data: un64(v.data) }
+    else if (v.data instanceof Uint8Array) out[k] = { ext: v.ext, data: v.data }
+    else if (Array.isArray(v.data)) out[k] = { ext: v.ext, data: new Uint8Array(v.data) }
+  }
+  return Object.keys(out).length ? out : undefined
+}
+export const gzip = (o: unknown) => {
+  const payload = o && typeof o === 'object' && 'bank' in (o as any) ? { ...(o as any), bank: encodeBank((o as any).bank) } : o
+  return pipe(new TextEncoder().encode(JSON.stringify(payload)), new CompressionStream('gzip'))
+}
 export async function gunzip(u: Uint8Array): Promise<Pack> {
   const p = JSON.parse(new TextDecoder().decode(await pipe(u, new DecompressionStream('gzip'))))
   if (p?.v !== 1 || !Array.isArray(p.exams)) throw new Error('badPack')
@@ -12,10 +32,19 @@ export async function gunzip(u: Uint8Array): Promise<Pack> {
   p.exams = p.exams.filter((e: Exam) => str(e?.id) && str(e?.name) && e.struct && e.codes && e.score && e.opts)
   p.papers = (p.papers ?? []).filter((x: Paper) => str(x?.id) && str(x?.examId) && Array.isArray(x.p1) && Array.isArray(x.p2) && Array.isArray(x.p3)).map((x: Paper) => ({ ...x, flags: x.flags ?? [] }))
   p.classes = (p.classes ?? []).filter((c: ClassRoom) => str(c?.id) && Array.isArray(c.students)); p.sheets = (p.sheets ?? []).filter((s: Template) => str(s?.id) && Array.isArray(s.zones))
+  if (Array.isArray(p.bank)) {
+    p.bank = p.bank
+      .filter((q: any) => str(q?.id) && ['mc', 'tf', 'sa'].includes(q?.type) && str(q?.blocksXml))
+      .map((q: any): BankQuestion => ({
+        id: q.id, type: q.type, subject: str(q.subject) ? q.subject : '', chapter: str(q.chapter) ? q.chapter : '',
+        lesson: str(q.lesson) ? q.lesson : '', answer: str(q.answer) ? q.answer : '',
+        blocksXml: q.blocksXml, media: decodeMedia(q.media),
+        previewHtml: str(q.previewHtml) ? q.previewHtml : '', searchText: str(q.searchText) ? q.searchText : '',
+        createdAt: typeof q.createdAt === 'number' ? q.createdAt : Date.now(),
+      }))
+  }
   return p
 }
-const b64 = (u: Uint8Array) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s) }
-const un64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0))
 export function toFrames(u: Uint8Array, size = 420): string[] {
   const s = b64(u), id = hash(s).toString(36), n = Math.ceil(s.length / size)
   return Array.from({ length: n }, (_, i) => `FORMA1~${id}~${i}~${n}~${s.slice(i * size, (i + 1) * size)}`)

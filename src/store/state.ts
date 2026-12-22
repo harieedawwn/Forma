@@ -1,5 +1,5 @@
 import { batch, computed, effect, signal } from '@preact/signals'
-import type { ClassRoom, Exam, Paper, Template } from '../core/types'
+import type { BankQuestion, ClassRoom, Exam, Paper, Template } from '../core/types'
 import builtins from '../core/templates.json'
 import { autoScore } from '../core/score'
 import { applyPreset, PRESETS } from '../core/presets'
@@ -32,7 +32,7 @@ export type Step = 'de' | 'phieu' | 'cham' | 'diem'
 export const route = signal(location.hash.slice(1) || '/')
 addEventListener('hashchange', () => { route.value = location.hash.slice(1) || '/' })
 export const go = (p: string) => { location.hash = p }
-export const page = computed(() => { const [, a = '', b = '', c = ''] = route.value.split('/'); return a === 'e' ? { at: 'exam' as const, id: b, step: (['de', 'phieu', 'cham', 'diem'].includes(c) ? c : 'de') as Step } : a === 'lop' ? { at: 'classes' as const, id: b } : a === 'mau' ? { at: 'sheets' as const, id: b } : { at: 'home' as const, id: '' } })
+export const page = computed(() => { const [, a = '', b = '', c = ''] = route.value.split('/'); return a === 'e' ? { at: 'exam' as const, id: b, step: (['de', 'phieu', 'cham', 'diem'].includes(c) ? c : 'de') as Step } : a === 'kho' ? { at: 'bank' as const, id: b } : a === 'lop' ? { at: 'classes' as const, id: b } : a === 'mau' ? { at: 'sheets' as const, id: b } : { at: 'home' as const, id: '' } })
 
 /* ---------- dữ liệu ---------- */
 export const ready = signal(false)
@@ -40,6 +40,7 @@ export const exams = signal<Exam[]>([])
 export const classes = signal<ClassRoom[]>([])
 export const customSheets = signal<Template[]>([])
 export const papers = signal<Paper[]>([])
+export const bank = signal<BankQuestion[]>([])
 export const exam = computed(() => page.value.at === 'exam' ? exams.value.find(e => e.id === page.value.id) : undefined)
 export const cls = computed(() => classes.value.find(c => c.id === exam.value?.classId))
 export const BUILTIN = builtins as unknown as Template[]
@@ -47,8 +48,8 @@ export const BUILTIN = builtins as unknown as Template[]
 const fail = (e: unknown) => { console.error(e); toast(t('err.save'), 'bad') }
 export async function boot() {
   try {
-    const [e, c, s] = await Promise.all([db.all<Exam>('exams'), db.all<ClassRoom>('classes'), db.all<Template>('sheets')])
-    batch(() => { exams.value = e.sort((a, b) => b.at - a.at); classes.value = c.sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true })); customSheets.value = s })
+    const [e, c, s, b] = await Promise.all([db.all<Exam>('exams'), db.all<ClassRoom>('classes'), db.all<Template>('sheets'), db.all<BankQuestion>('bank')])
+    batch(() => { exams.value = e.sort((a, b) => b.at - a.at); classes.value = c.sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true })); customSheets.value = s; bank.value = b.sort((x, y) => y.createdAt - x.createdAt) })
     navigator.storage?.persist?.().catch(() => {})
   } catch (e) { fail(e) }
   ready.value = true
@@ -81,7 +82,42 @@ export function removePaper(id: string) { papers.value = papers.value.filter(p =
 export function saveClass(c: ClassRoom) { classes.value = [...classes.value.filter(x => x.id !== c.id), c].sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true })); db.put('classes', c.id, c).catch(fail) }
 export function removeClass(id: string) { classes.value = classes.value.filter(c => c.id !== id); db.del('classes', id).catch(fail) }
 export function saveSheet(s: Template) { customSheets.value = [...customSheets.value.filter(x => x.id !== s.id), s]; db.put('sheets', s.id, s).catch(fail) }
-export function removeSheet(id: string) { customSheets.value = customSheets.value.filter(c => c.id !== id); db.del('sheets', id).catch(fail) }
+export function removeSheet(id: string) { customSheets.value = customSheets.value.filter(s => s.id !== id); db.del('sheets', id).catch(fail) }
+export function saveBankItems(items: BankQuestion[]) {
+  if (!items.length) return
+  const map = new Map(bank.value.map(x => [x.id, x]))
+  for (const it of items) map.set(it.id, it)
+  bank.value = [...map.values()].sort((a, b) => b.createdAt - a.createdAt)
+  for (const it of items) db.put('bank', it.id, it).catch(fail)
+}
+export function removeBankItem(id: string) {
+  bank.value = bank.value.filter(x => x.id !== id)
+  db.del('bank', id).catch(fail)
+}
+export function renameChapter(oldName: string, newName: string) {
+  const next = newName.trim()
+  if (!next || next === oldName) return
+  const changed: BankQuestion[] = []
+  bank.value = bank.value.map(q => {
+    if (q.chapter !== oldName) return q
+    const u = { ...q, chapter: next }
+    changed.push(u)
+    return u
+  })
+  for (const u of changed) db.put('bank', u.id, u).catch(fail)
+}
+export function renameLesson(chapter: string, oldLesson: string, newLesson: string) {
+  const next = newLesson.trim()
+  if (!next || next === oldLesson) return
+  const changed: BankQuestion[] = []
+  bank.value = bank.value.map(q => {
+    if (q.chapter !== chapter || q.lesson !== oldLesson) return q
+    const u = { ...q, lesson: next }
+    changed.push(u)
+    return u
+  })
+  for (const u of changed) db.put('bank', u.id, u).catch(fail)
+}
 
 /** Mẫu phiếu của bài, đã cắt theo số câu thật. */
 export function sheetOf(e: Exam, id = e.sheet): Template {

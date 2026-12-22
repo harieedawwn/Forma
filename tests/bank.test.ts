@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest'
+import JSZip from 'jszip'
+import { assembleDocxFromBank, createManualBankQuestion, extractBankFromDocx, resolvePreviewHtml } from '../src/core/bank'
+import { openDocx, parseExam } from '../src/core/docx'
+import { buildDocx } from '../src/core/build'
+import { gunzip, gzip } from '../src/core/pack'
+import { sampleDocx } from '../src/core/sample'
+import { makePlans, originKey } from '../src/core/shuffle'
+import { M } from '../src/core/math'
+import { W } from '../src/core/xml'
+
+async function makeDocxWithImage(stem: string, pngBytes: Uint8Array): Promise<Uint8Array> {
+  const z = new JSZip()
+  const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+  const S = 'http://schemas.openxmlformats.org'
+  const R = `${S}/officeDocument/2006/relationships`
+  z.file('[Content_Types].xml', `${H}<Types xmlns="${S}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`)
+  z.file('_rels/.rels', `${H}<Relationships xmlns="${S}/package/2006/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`)
+  z.file('word/_rels/document.xml.rels', `${H}<Relationships xmlns="${S}/package/2006/relationships"><Relationship Id="rId5" Type="${R}/image" Target="media/image1.png"/></Relationships>`)
+  z.file('word/media/image1.png', pngBytes)
+  z.file('word/document.xml', `${H}<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Câu 1. </w:t></w:r><w:r><w:t>${stem}</w:t></w:r><w:r><w:drawing><wp:inline><wp:extent cx="952500" cy="952500"/><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rId5"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:p><w:r><w:rPr><w:b/><w:u w:val="single"/></w:rPr><w:t>A. </w:t></w:r><w:r><w:t>Đúng</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>B. </w:t></w:r><w:r><w:t>Sai 1</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>C. </w:t></w:r><w:r><w:t>Sai 2</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>D. </w:t></w:r><w:r><w:t>Sai 3</w:t></w:r></w:p></w:body></w:document>`)
+  return z.generateAsync({ type: 'uint8array' })
+}
+
+describe('Kho câu hỏi (Personal Question Bank)', () => {
+  it('trích xuất đề mẫu sang kho, ghép lại thành .docx và đọc lại đủ 3 phần, đáp án, OMML', async () => {
+    const items = await extractBankFromDocx(await sampleDocx(), {
+      subject: 'Vật lí 10',
+      chapter: 'Chương 1. Động học',
+      lesson: 'Bài 1. Chuyển động',
+    })
+    expect(items.length).toBe(11)
+    const mc = items.filter(q => q.type === 'mc')
+    const tf = items.filter(q => q.type === 'tf')
+    const sa = items.filter(q => q.type === 'sa')
+    expect([mc.length, tf.length, sa.length]).toEqual([6, 2, 3])
+    expect(mc.map(q => q.answer).join('')).toBe('BACBDD')
+    expect(tf.map(q => q.answer)).toEqual(['ĐSĐS', 'ĐĐSĐ'])
+    expect(sa.map(q => q.answer)).toEqual(['60', '75', '4,9'])
+    // Câu 3 có công thức OMML động năng
+    expect(mc[2].blocksXml).toContain('oMath')
+    expect(mc[2].previewHtml).toContain('<math')
+    expect(mc[2].searchText).toContain('Động năng')
+    expect(mc[0].chapter).toBe('Chương 1. Động học')
+    expect(mc[0].lesson).toBe('Bài 1. Chuyển động')
+
+    // Chọn một tập con đủ 3 phần (có cả câu OMML) và ghép thành đề mới
+    const selected = [mc[0], mc[2], mc[3], tf[0], tf[1], sa[0], sa[2]]
+    const docxBytes = await assembleDocxFromBank(selected, {
+      name: 'Kiểm tra giữa kì',
+      subject: 'Vật lí 10',
+      minutes: 45,
+    })
+
+    const src = await openDocx(docxBytes)
+    const parsed = parseExam(src)
+    expect(parsed.questions.length).toBe(7)
+    expect(parsed.questions.flatMap(q => q.warn)).toEqual([])
+    expect(originKey(parsed)).toEqual({
+      p1: ['B', 'C', 'B'],
+      p2: ['ĐSĐS', 'ĐĐSĐ'],
+      p3: ['60', '4,9'],
+    })
+    // Đánh số lại từ 1 trong mỗi phần
+    expect(parsed.questions.filter(q => q.type === 'mc').map(q => q.num)).toEqual(['1', '2', '3'])
+    expect(parsed.questions.filter(q => q.type === 'tf').map(q => q.num)).toEqual(['1', '2'])
+    expect(parsed.questions.filter(q => q.type === 'sa').map(q => q.num)).toEqual(['1', '2'])
+    // Công thức OMML còn nguyên vẹn sau khi ghép và đọc lại
+    expect(parsed.doc.getElementsByTagNameNS(M, 'oMath').length).toBeGreaterThanOrEqual(4)
+
+    // Đề ghép từ kho trộn mã đề và xuất ra Word bình thường
+    const plans = makePlans(parsed, { count: 2, start: '101', questions: true, options: true, lockQ: [], lockO: [], header: true }, 'bank-seed')
+    const shuffledDoc = parseExam(await openDocx(await buildDocx(src, plans[0], { school: 'THPT', exam: 'Đề từ kho', subject: 'Vật lí 10', minutes: 45 })))
+    expect(shuffledDoc.questions.length).toBe(7)
+    expect(shuffledDoc.questions.filter(q => q.type === 'mc').every(q => !q.answer)).toBe(true)
+  })
+
+  it('tạo câu hỏi thủ công có LaTeX $...$ sang OMML và ghép đề đọc lại chính xác kể cả Đúng–Sai SSSS', async () => {
+    const q1 = createManualBankQuestion({
+      type: 'mc',
+      subject: 'Vật lí 10',
+      chapter: 'Chương 2',
+      lesson: 'Bài 2',
+      stem: 'Tính động năng với công thức $W = \\frac{1}{2}mv^2$ khi $m = 2\\text{ kg}$?',
+      options: ['$v^2$', '$2v^2$', '$\\frac{1}{2}v^2$', '$4v^2$'],
+      answer: 'a',
+    })
+    const q2 = createManualBankQuestion({
+      type: 'tf',
+      subject: 'Vật lí 10',
+      chapter: 'Chương 2',
+      lesson: 'Bài 2',
+      stem: 'Xét chuyển động $v = v_0 + at$.',
+      options: ['Ý 1', 'Ý 2', 'Ý 3', 'Ý 4'],
+      answer: 'SSSS',
+    })
+    const q3 = createManualBankQuestion({
+      type: 'sa',
+      subject: 'Vật lí 10',
+      chapter: 'Chương 2',
+      lesson: 'Bài 2',
+      stem: 'Tính $g \\cdot t$ với $g = 9,8$ và $t = 0,5$.',
+      answer: '4.9',
+    })
+
+    expect(q1.blocksXml).toContain('oMath')
+    expect(q1.previewHtml).toContain('<math')
+    expect(q3.answer).toBe('4,9')
+
+    const bytes = await assembleDocxFromBank([q1, q2, q3], { name: 'Đề thủ công', subject: 'Vật lí 10', minutes: 15 })
+    const parsed = parseExam(await openDocx(bytes))
+    expect(parsed.questions.flatMap(q => q.warn)).toEqual([])
+    expect(originKey(parsed)).toEqual({ p1: ['A'], p2: ['SSSS'], p3: ['4,9'] })
+    expect(parsed.doc.getElementsByTagNameNS(M, 'oMath').length).toBeGreaterThanOrEqual(8)
+  })
+
+  it('ánh xạ lại r:id ảnh nhúng không trùng khi ghép câu từ nhiều file Word khác nhau và sao lưu .forma', async () => {
+    const imgA = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])
+    const imgB = new Uint8Array([137, 80, 78, 71, 9, 8, 7, 6])
+    const [qa] = await extractBankFromDocx(await makeDocxWithImage('Hình A', imgA), { subject: 'Lí', chapter: 'C1', lesson: 'B1' })
+    const [qb] = await extractBankFromDocx(await makeDocxWithImage('Hình B', imgB), { subject: 'Lí', chapter: 'C1', lesson: 'B2' })
+
+    expect(Object.keys(qa.media ?? {})).toEqual(['m1'])
+    expect(Object.keys(qb.media ?? {})).toEqual(['m1'])
+    expect(resolvePreviewHtml(qa)).toContain('data:image/png;base64,')
+
+    const assembled = await assembleDocxFromBank([qa, qb], { name: 'Đề có hình', subject: 'Lí', minutes: 30 })
+    const zip = await JSZip.loadAsync(assembled)
+    const rels = await zip.file('word/_rels/document.xml.rels')!.async('string')
+    const ct = await zip.file('[Content_Types].xml')!.async('string')
+    expect(rels).toContain('Id="rIdImg1"')
+    expect(rels).toContain('Id="rIdImg2"')
+    expect(ct).toContain('Extension="png"')
+    expect(await zip.file('word/media/image1.png')!.async('uint8array')).toEqual(imgA)
+    expect(await zip.file('word/media/image2.png')!.async('uint8array')).toEqual(imgB)
+
+    const parsed = parseExam(await openDocx(assembled))
+    expect(parsed.questions.length).toBe(2)
+    expect(originKey(parsed).p1).toEqual(['A', 'A'])
+
+    // Sao lưu & khôi phục .forma bảo toàn ảnh trong kho
+    const packed = await gzip({ v: 1, exams: [], papers: [], classes: [], sheets: [], bank: [qa, qb] })
+    const restored = await gunzip(packed)
+    expect(restored.bank?.length).toBe(2)
+    expect(restored.bank?.[0].media?.m1.data).toEqual(imgA)
+    expect(restored.bank?.[1].media?.m1.data).toEqual(imgB)
+  })
+})
