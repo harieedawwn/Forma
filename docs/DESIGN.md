@@ -8,6 +8,6 @@ Concept: chalkboard and exam paper. Green board = frame (top bar, phone bottom b
 
 ## Silk skin (2026-12-24, src/silk.css)
 - Background is real-looking satin rendered by tools/silk.py (light in the page, dark in the frame and dark theme). Work surfaces float on it as opaque sheets with one shadow token `--lift`.
-- Buttons: spring lift on hover, press to .95, icon nudge, one light glint sweeping across main buttons. Nav has a sliding pill (`useThumb` in Shell.tsx).
+- Buttons: spring lift on hover, press to .95, icon nudge, a flat ring spreading on press. Buttons are flat colour, never gradient (user's rule). Nav has a sliding pill (`useThumb` in Shell.tsx).
 - Only transform/opacity move. The drifting silk runs on the home screen only and stops on phones and with reduced motion.
 - silk.css is appearance only and loads after style.css; layout rules stay in style.css.
