@@ -108,3 +108,5 @@ input[type=text]:focus,select:focus,textarea:focus,.stepper:focus-within,.bank-s
 /* ô ẩn của công tắc neo theo hàng của nó, không đẩy cả trang trôi lên khi nhảy tới câu hỏi */
 .switch,.pane-body,.desk{position:relative}@media screen{html{overflow:clip}}
 @media (max-width:860px){#app-in:not(.in-exam) .steps a{flex:1 1 auto;white-space:nowrap;padding:6px 8px;font-size:clamp(.6rem,2.9vw,.82rem)}}
+@media (max-width:860px){.hub-tabs{width:100%}.hub-tabs a{flex:1 1 auto;justify-content:center;padding:6px 8px;gap:5px;font-size:clamp(.75rem,3.5vw,.9375rem)}}
+@media (max-width:345px){.brand b{display:none}}
