@@ -18,6 +18,6 @@ Stack: Vite 7, TypeScript strict, Preact 11 + signals, no backend, no UI library
 - OMR must never be silently wrong: uncertain marks get a flag. Changing thresholds → run tests/omr.test.ts and re-check on real photos.
 - Never lose user data: same SBD with different answers keeps both papers.
 - UI strings only in vi.json; when adding a key update tests/placeholders.json.
-- Look: docs/DESIGN.md. Page never scrolls on desktop, only panes do. Touch targets ≥ 44px. No emoji, no gradients, no hint boxes.
+- Look: docs/DESIGN.md. Page never scrolls on desktop, only panes do. Touch targets ≥ 44px. No emoji, no hint boxes; gradients only as the satin tokens in silk.css.
 - Don't copy code or images from DaoTN/PhieuJSON/ScanTN (third-party, obfuscated, no open licence). File formats only.
 - Commit straight to main; every push deploys.
