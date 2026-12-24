@@ -14,6 +14,7 @@ import { review, Review, TabCham } from './TabCham'
 import { TabDiem } from './TabDiem'
 import { ReceiveDialog, SendDialog } from './Qr'
 import { Settings, update } from './Settings'
+import { Guard } from './Guard'
 
 const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || (navigator as any).standalone === true
 export const canFull = !isApp && !!document.fullscreenEnabled
@@ -32,9 +33,9 @@ export function App() {
     <header class="top"><div class="lead">{inExam ? <><Btn kind="quiet" icon={<ArrowLeft size={20} />} aria-label={t('back')} onClick={() => go('/')} /><b class="ename">{e.name}</b></> : <a href="#/" class="brand"><Mark size={18} /><b>Forma</b></a>}</div>
       <nav class="steps" aria-label={t('nav')} ref={nav}>{inExam ? STEPS.map(([s, I]) => <a key={s} href={`#/e/${e.id}/${s}`} aria-current={p.step === s ? 'page' : undefined}><I size={18} /><span>{t(`step.${s}`)}</span></a>) : ([['bank', '/kho', t('nav.bank')], ['build', '/', t('nav.build')], ['grade', '/cham', t('nav.grade')]] as const).map(([k, h, l]) => <a key={k} href={`#${h}`} aria-current={navKey === k ? 'page' : undefined}><span>{l}</span></a>)}</nav>
       <div class="tail">{inExam && <Btn kind="quiet" icon={<Smartphone size={19} />} aria-label={t('send.title')} title={t('send.title')} onClick={() => { dialog.value = 'send' }} />}<button type="button" class="school" title={settings.value.school || t('set.school')} onClick={() => { dialog.value = 'settings' }}>{settings.value.school || t('set.school')}</button><Full /><Btn kind="quiet" icon={<Gear size={20} />} aria-label={t('settings')} title={t('settings')} onClick={() => { dialog.value = 'settings' }} /></div></header>
-    <div class="view" key={viewKey}>{inExam ? p.step === 'de' ? <TabDe e={e} key={e.id} /> : p.step === 'phieu' ? <TabPhieu e={e} /> : p.step === 'cham' ? <TabCham e={e} /> : <TabDiem e={e} /> : p.at === 'bank' ? <Bank /> : p.at === 'matrix' ? <MatrixBuilder /> : isGradeHub ? <GradeHub tab={p.at} id={p.id} /> : <Home />}</div></div>
-    {inExam && review.value && <Review e={e} />}
-    {dialog.value === 'settings' && <Settings />}{dialog.value === 'send' && e && <SendDialog e={e} />}{dialog.value === 'receive' && <ReceiveDialog />}
+    <div class="view" key={viewKey}><Guard at={viewKey}>{inExam ? p.step === 'de' ? <TabDe e={e} key={e.id} /> : p.step === 'phieu' ? <TabPhieu e={e} /> : p.step === 'cham' ? <TabCham e={e} /> : <TabDiem e={e} /> : p.at === 'bank' ? <Bank /> : p.at === 'matrix' ? <MatrixBuilder /> : isGradeHub ? <GradeHub tab={p.at} id={p.id} /> : <Home />}</Guard></div></div>
+    {inExam && review.value && <Guard at={review.value}><Review e={e} /></Guard>}
+    <Guard at={dialog.value ?? ''}>{dialog.value === 'settings' && <Settings />}{dialog.value === 'send' && e && <SendDialog e={e} />}{dialog.value === 'receive' && <ReceiveDialog />}</Guard>
     <div class="corner"><FullAsk />{update.value && <div class="pop"><b>{t('up.ready')}</b><Btn kind="main" onClick={() => update.value?.()}>{t('up.now')}</Btn></div>}</div>
     <div class="toasts" role="status" aria-live="polite">{toasts.value.map(x => <div class={`toast ${x.kind}`} key={x.id}>{x.text}</div>)}</div></>
 }

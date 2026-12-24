@@ -23,6 +23,8 @@ export const matchPreset = (e: Pick<Exam, 'struct' | 'minutes'>): ExamPreset | u
   PRESETS.find(p => p.struct.n1 === e.struct.n1 && p.struct.n2 === e.struct.n2 && p.struct.n3 === e.struct.n3 && p.minutes === e.minutes)
 
 export function applyPreset(e: Exam, preset: ExamPreset): Exam {
+  // đề lấy từ file: số câu do file quyết định, chuẩn chỉ đặt thời gian và thang điểm
+  if (e.docName) return { ...e, minutes: preset.minutes, score: autoScore(e.struct) }
   const struct = { ...preset.struct }
   return { ...e, struct, minutes: preset.minutes, score: autoScore(struct), sheet: preset.sheet }
 }

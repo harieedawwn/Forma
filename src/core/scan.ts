@@ -3,10 +3,15 @@ import type { ReadOut } from './omr'
 import OmrWorker from './omr.worker?worker'
 let w: Worker | null = null, n = 0
 const wait = new Map<number, (m: any) => void>()
+const drop = () => { w?.terminate(); w = null; const all = [...wait.values()]; wait.clear(); all.forEach(f => f({ miss: true })) }
 function call(kind: 'read' | 'track', d: ImageData, t: Template, strict: number): Promise<any> {
-  if (!w) { w = new OmrWorker(); w.onmessage = e => { wait.get(e.data.id)?.(e.data); wait.delete(e.data.id) }; w.onerror = () => { wait.forEach(f => f({ miss: true })); wait.clear(); w?.terminate(); w = null } }
+  if (!w) { w = new OmrWorker(); w.onmessage = e => { wait.get(e.data.id)?.(e.data); wait.delete(e.data.id) }; w.onerror = w.onmessageerror = drop }
   const id = ++n, { image: _i, ...tpl } = t
-  return new Promise(ok => { wait.set(id, ok); w!.postMessage({ id, kind, w: d.width, h: d.height, buf: d.data.buffer, t: tpl, strict }, [d.data.buffer]) })
+  return new Promise(done => {
+    // bộ đọc bị treo hoặc bị máy thu hồi bộ nhớ: bỏ, lần sau tạo bộ mới
+    const h = setTimeout(drop, 25000), ok = (m: any) => { clearTimeout(h); done(m) }
+    wait.set(id, ok); w!.postMessage({ id, kind, w: d.width, h: d.height, buf: d.data.buffer, t: tpl, strict }, [d.data.buffer])
+  })
 }
 export const track = (d: ImageData, t: Template) => call('track', d, t, 0.5) as Promise<{ corners: [number, number][] | null; score: number; sharp: number; miss?: boolean }>
 export async function read(d: ImageData, t: Template, strict: number): Promise<{ r: ReadOut; image: Blob } | null> {
@@ -25,7 +30,7 @@ export function pixels(src: CanvasImageSource, w: number, h: number, max: number
 }
 export async function loadBitmap(f: Blob): Promise<{ src: CanvasImageSource; w: number; h: number; close(): void }> {
   try { const b = await createImageBitmap(f, { imageOrientation: 'from-image' }); return { src: b, w: b.width, h: b.height, close: () => b.close() } } catch {
-    const u = URL.createObjectURL(f), i = new Image(); i.src = u; await i.decode(); return { src: i, w: i.naturalWidth, h: i.naturalHeight, close: () => URL.revokeObjectURL(u) }
+    const u = URL.createObjectURL(f), i = new Image(); i.src = u; try { await i.decode() } catch (e) { URL.revokeObjectURL(u); throw e } return { src: i, w: i.naturalWidth, h: i.naturalHeight, close: () => URL.revokeObjectURL(u) }
   }
 }
 export async function openPdf(data: ArrayBuffer) {

@@ -7,7 +7,7 @@ export interface Plan { code: string; order: number[]; perms: Record<string, num
 const ID4 = [0, 1, 2, 3]
 
 export function codeList(start: string, count: number): string[] {
-  const n = parseInt(start, 10) || 0
+  const n = Math.max(0, Math.min(parseInt(start, 10) || 0, 1e6 - count)) // không vượt quá 6 chữ số
   return Array.from({ length: count }, (_, i) => String(n + i).padStart(start.length, '0'))
 }
 

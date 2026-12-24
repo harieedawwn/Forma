@@ -100,13 +100,20 @@ input[type=text]:focus,select:focus,textarea:focus,.stepper:focus-within,.bank-s
 @media (prefers-reduced-motion:reduce){.home::before{animation:none}.btn-main::after,.btn-bad::after,.entry-card::after{display:none}}
 /* tên trường trên điện thoại: luôn một dòng, chữ tự nhỏ theo bề ngang máy */
 @media (max-width:860px){
-  .school{display:block;white-space:nowrap;text-overflow:ellipsis;font-size:clamp(.56rem,2.75vw,.8rem);padding:12px 2px;letter-spacing:-.01em}.tail{max-width:none}
+  .school{display:block;white-space:nowrap;text-overflow:ellipsis;font-size:min(.8rem,2.75vw);padding:12px 2px;letter-spacing:-.01em}.tail{max-width:none}
   .in-exam{position:relative}.in-exam .lead,.in-exam .tail{height:62px;padding-top:16px;max-width:none}
   .in-exam .school{position:absolute;top:calc(env(safe-area-inset-top) + 1px);right:12px;max-width:calc(100% - 24px);padding:5px 0;line-height:1.3}
 }
 @media (max-height:480px) and (max-width:860px){.in-exam .lead,.in-exam .tail{height:54px}}
 /* ô ẩn của công tắc neo theo hàng của nó, không đẩy cả trang trôi lên khi nhảy tới câu hỏi */
 .switch,.pane-body,.desk{position:relative}@media screen{html{overflow:clip}}
-@media (max-width:860px){#app-in:not(.in-exam) .steps a{flex:1 1 auto;white-space:nowrap;padding:6px 8px;font-size:clamp(.6rem,2.9vw,.82rem)}}
-@media (max-width:860px){.hub-tabs{width:100%}.hub-tabs a{flex:1 1 auto;justify-content:center;padding:6px 8px;gap:5px;font-size:clamp(.75rem,3.5vw,.9375rem)}}
+@media (max-width:860px){#app-in:not(.in-exam) .steps a{flex:1 1 auto;white-space:nowrap;padding:6px 8px;font-size:min(.82rem,2.9vw)}}
+@media (max-width:860px){.hub-tabs{width:100%}.hub-tabs a{flex:1 1 auto;justify-content:center;padding:6px 8px;gap:5px;font-size:min(.9375rem,3.4vw)}}
 @media (max-width:345px){.brand b{display:none}}
+[data-lite] .home::before{animation:none}
+.ename,.who b,.exams b,.grade-list b,.pick b{overflow-wrap:anywhere}
+@media (forced-colors:active){.btn,.entry-card,.pane,.steps a[aria-current]{border:1px solid ButtonText}.steps::before{display:none}}
+@media (max-width:860px){.hub-actions,.home-entries,.bar{flex-wrap:wrap}.in-exam .steps a{font-size:min(.8125rem,3.6vw)}.hub-actions .btn{font-size:min(.9375rem,3.6vw);padding:6px 10px}}
+/* điện thoại nằm ngang: cả khung cuộn, nút tải gom về một hàng */
+@media (max-height:480px) and (max-width:1000px){.work:not([data-side=both]) .pane{overflow:auto}.work:not([data-side=both]) .pane-body{flex:none;overflow:visible}.pane-foot,.pane-foot.stack{flex-direction:row;position:sticky;bottom:0;padding-top:6px;padding-bottom:6px}.pane-foot .foot-row{flex:1}}
+@media (max-width:860px){.brand b{font-size:min(1.0625rem,4.4vw)}.brand{gap:6px}}

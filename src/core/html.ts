@@ -42,7 +42,7 @@ function image(c: Element, img: Images): string {
   const url = blip ? img.get(rid(blip, 'embed')) : vml ? img.get(rid(vml, 'id')) : undefined
   let st = ''
   const ext = c.getElementsByTagNameNS('*', 'extent')[0]
-  if (ext) st = `width:${px(+(ext.getAttribute('cx') ?? 0))}px;aspect-ratio:${ext.getAttribute('cx')}/${ext.getAttribute('cy')}`
+  if (ext) st = `width:${px(+(ext.getAttribute('cx') ?? 0))}px;aspect-ratio:${+(ext.getAttribute('cx') ?? 0) || 1}/${+(ext.getAttribute('cy') ?? 0) || 1}`
   else if (vml) { const s = (vml.parentNode as Element).getAttribute('style') ?? '', w = /width:([\d.]+)(pt|in|px)/.exec(s), h = /height:([\d.]+)(pt|in|px)/.exec(s); if (w && h) st = `width:${w[1]}${w[2]};height:${h[1]}${h[2]}` }
   const box = !url ? c.getElementsByTagNameNS(W, 'txbxContent')[0] : undefined
   if (box) return `<span class="d-box">${kids(box).map(k => isW(k, 'p') ? inline(k, img) + '<br>' : '').join('')}</span>`
@@ -75,7 +75,7 @@ const inline = (p: Element, img: Images): string => kids(p).map(k => k.localName
 
 function para(p: Element, img: Images): string {
   const pp = child(p, 'pPr'), st: string[] = [], jc = wval(child(pp, 'jc'))
-  if (jc && jc !== 'left' && jc !== 'start') st.push(`text-align:${jc === 'both' ? 'justify' : jc === 'end' ? 'right' : jc}`)
+  if (jc && /^(both|end|right|center)$/.test(jc)) st.push(`text-align:${jc === 'both' ? 'justify' : jc === 'end' ? 'right' : jc}`)
   const tabs = kids(child(pp, 'tabs') ?? p).filter(t => t.localName === 'tab' && wval(t) !== 'clear').map(t => +(wval(t, 'pos') ?? 0)).filter(x => x > 400).sort((a, b) => a - b)
   if (tabs.length) st.push(`tab-size:${((tabs.length > 1 ? tabs[1] - tabs[0] : tabs[0]) / 56.7).toFixed(1)}mm`)
   const ind = child(pp, 'ind'), l = +(wval(ind, 'left') ?? 0); if (l > 0) st.push(`margin-left:${Math.min(l, 1500) / 56.7}mm`)
@@ -91,7 +91,7 @@ function table(t: Element, img: Images): string {
   return `<table class="${lined ? 'd-line' : ''}">${cols}${kids(t).filter(k => k.localName === 'tr').map(r => `<tr>${kids(r).filter(k => k.localName === 'tc').map(c => {
     const p = child(c, 'tcPr'), s = wval(child(p, 'gridSpan')), vm = child(p, 'vMerge'); if (vm && wval(vm) !== 'restart') return '<td class="d-vm"></td>'
     const cb = child(p, 'tcBorders'), boxed = !lined && !!cb && kids(cb).some(k => !/^(none|nil)$/.test(wval(k) ?? ''))
-    return `<td${s ? ` colspan="${s}"` : ''}${boxed ? ' class="d-cellbox"' : ''}>${blocks(kids(c), img)}</td>`
+    return `<td${s && +s > 1 ? ` colspan="${Math.min(60, +s)}"` : ''}${boxed ? ' class="d-cellbox"' : ''}>${blocks(kids(c), img)}</td>`
   }).join('')}</tr>`).join('')}</table>`
 }
 export const blocks = (bs: Element[], img: Images) => bs.map(b => isW(b, 'p') ? para(b, img) : isW(b, 'tbl') ? table(b, img) : '').join('')

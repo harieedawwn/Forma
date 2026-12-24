@@ -1,5 +1,6 @@
 /** Phiếu Forma: tự vẽ vừa đúng số câu của đề. Cùng một hàm sinh ra hình in lẫn toạ độ để chấm. */
 import type { Struct, Template, Zone } from './types'
+import { deflate } from './zip'
 export const A4 = { w: 210, h: 297 }
 export interface SheetInfo { title: string; school: string; exam: string; labels: SheetLabels }
 export interface SheetLabels { name: string; cls: string; date: string; sbd: string; code: string; part1: string; part2: string; part3: string; q: string; yes: string; no: string; how: string }
@@ -63,7 +64,7 @@ export async function grayPdf(pages: { d: Uint8ClampedArray; w: number; h: numbe
   obj('<</Type/Catalog/Pages 2 0 R>>'); obj(`<</Type/Pages/Count ${n}/Kids[${pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}]>>`)
   for (let i = 0; i < n; i++) {
     const p = pages[i], g = new Uint8Array(p.w * p.h); for (let a = 0, b = 0; a < g.length; a++, b += 4) g[a] = (p.d[b] * 77 + p.d[b + 1] * 150 + p.d[b + 2] * 29) >> 8
-    const z = new Uint8Array(await new Response(new Blob([g]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()), body = enc.encode('q 595.28 0 0 841.89 0 0 cm /I Do Q')
+    const z = await deflate(g), body = enc.encode('q 595.28 0 0 841.89 0 0 cm /I Do Q')
     obj(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Contents ${4 + i * 3} 0 R/Resources<</XObject<</I ${5 + i * 3} 0 R>>>>>>`)
     obj(`<</Length ${body.length}>>`, body); obj(`<</Type/XObject/Subtype/Image/Width ${p.w}/Height ${p.h}/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/FlateDecode/Length ${z.length}>>`, z)
   }

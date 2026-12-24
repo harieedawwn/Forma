@@ -6,12 +6,16 @@ import { cell, type ReadOut } from '../core/omr'
 import { loadBitmap, openPdf, pdfPage, pixels, read, track } from '../core/scan'
 import { findCode, findStudent, grade, sameNum } from '../core/score'
 import { uid } from '../core/rng'
-import { beep, inAppBrowser } from '../core/platform'
+import { beep, lite } from '../core/platform'
+
+/** Cạnh dài ảnh đưa vào bộ đọc. */
+const SIZE = lite ? 1700 : 2200
 import { cls, papers, removePaper, savePaper, setSettings, settings, sheetOf, toast } from '../store/state'
 import { db } from '../store/db'
 import { t, type TKey } from '../i18n'
 import { Btn, Danger, fmt, pickFile, Text, useDrop } from './kit'
-import { openCamera } from './Qr'
+import { cameraError, keepCamera, openCamera } from './Qr'
+import { useBack } from './back'
 
 /** Bài cần xem lại: ô nghi ngờ, sai mã đề, không có trong lớp, trùng số báo danh. */
 export function issues(p: Paper, e: Exam): string[] {
@@ -35,9 +39,13 @@ export const review = signal<string | null>(null)
 
 export function TabCham({ e }: { e: Exam }) {
   const [live, setLive] = useState(false), [job, setJob] = useState<[number, number] | null>(null), stop = useRef(false), s = sheetOf(e), noKey = !Object.keys(e.codes).length
+  // rời màn hình giữa chừng thì dừng hẳn, không chấm tiếp trong nền
+  useEffect(() => () => { stop.current = true }, [])
+  useEffect(() => { if (!job) return; const f = (x: BeforeUnloadEvent) => x.preventDefault(); addEventListener('beforeunload', f); return () => removeEventListener('beforeunload', f) }, [!job])
   const files = async (fs: File[]) => {
+    if (job) return
     stop.current = false; let done = 0, all = fs.length, miss = 0, ok = 0; setJob([0, all])
-    const one = async (src: CanvasImageSource, w: number, h: number) => { const r = await read(pixels(src, w, h, 2200), s, settings.value.strict); if (r) { store(e, r.r, r.image); ok++ } else miss++ }
+    const one = async (src: CanvasImageSource, w: number, h: number) => { const r = await read(pixels(src, w, h, SIZE), s, settings.value.strict); if (r) { store(e, r.r, r.image); ok++ } else miss++ }
     for (const f of fs) {
       if (stop.current) break
       try {
@@ -64,7 +72,8 @@ const Row = ({ p, e }: { p: Paper; e: Exam }) => { const g = grade(p, e.codes, e
 
 /* ---------- camera ---------- */
 function Live({ e, s, onClose, onFiles }: { e: Exam; s: Template; onClose: () => void; onFiles: (f: File[]) => void }) {
-  const vid = useRef<HTMLVideoElement>(null), poly = useRef<SVGPolygonElement>(null), box = useRef<SVGSVGElement>(null), [err, setErr] = useState(false), [last, setLast] = useState<Paper | null>(null), [busy, setBusy] = useState(false), [torch, setTorch] = useState<boolean | null>(null), [n, setN] = useState(0)
+  const vid = useRef<HTMLVideoElement>(null), poly = useRef<SVGPolygonElement>(null), box = useRef<SVGSVGElement>(null), [err, setErr] = useState<TKey | null>(null), [last, setLast] = useState<Paper | null>(null), [busy, setBusy] = useState(false), [torch, setTorch] = useState<boolean | null>(null), [n, setN] = useState(0)
+  useBack(onClose)
   const shot = useRef<() => void>(() => {}), stream = useRef<MediaStream | null>(null), auto = settings.value.auto
   useEffect(() => {
     let stop = false, wake: any = null, prev: [number, number][] | null = null, steady = 0, away = 0, armed = true, lock = false, lastSig = ''
@@ -72,7 +81,7 @@ function Live({ e, s, onClose, onFiles }: { e: Exam; s: Template; onClose: () =>
       const v = vid.current; if (!v?.videoWidth || lock) return
       lock = true; setBusy(true)
       try {
-        const r = await read(pixels(v, v.videoWidth, v.videoHeight, 2200), s, settings.value.strict)
+        const r = await read(pixels(v, v.videoWidth, v.videoHeight, SIZE), s, settings.value.strict)
         if (stop) return
         const sig = r ? r.r.sbd + '|' + r.r.code + '|' + r.r.p1.join() : ''
         if (!r) { if (manual) toast(t('scan.noCorners'), 'bad') }
@@ -81,11 +90,14 @@ function Live({ e, s, onClose, onFiles }: { e: Exam; s: Template; onClose: () =>
       } catch (x) { console.error(x) } finally { lock = false; if (!stop) setBusy(false) }
     }
     shot.current = () => grab(true)
+    const off = keepCamera(() => vid.current, () => stream.current, s => { stream.current = s; setTorch(x => x === null ? null : false) }, true, () => stop)
+    const screen = async () => { if (stop || document.hidden) return; try { wake = await (navigator as any).wakeLock?.request('screen') } catch { /* không bắt buộc */ } }
+    document.addEventListener('visibilitychange', screen)
     ;(async () => {
-      try { stream.current = await openCamera(vid.current!, true) } catch { setErr(true); return }
+      try { stream.current = await openCamera(vid.current!, true) } catch (x) { if (!stop) setErr(cameraError(x)); return }
       if (stop) { stream.current.getTracks().forEach(x => x.stop()); return }
       const caps: any = stream.current.getVideoTracks()[0].getCapabilities?.() ?? {}; if (caps.torch) setTorch(false)
-      try { wake = await (navigator as any).wakeLock?.request('screen') } catch { /* không bắt buộc */ }
+      await screen()
       while (!stop) {
         const v = vid.current
         if (!v?.videoWidth || lock || document.hidden) { await new Promise(r => setTimeout(r, 120)); continue }
@@ -103,14 +115,14 @@ function Live({ e, s, onClose, onFiles }: { e: Exam; s: Template; onClose: () =>
     })()
     const key = (x: KeyboardEvent) => { if (x.key === 'Escape') onClose(); if (x.key === ' ' || x.key === 'Enter') { x.preventDefault(); shot.current() } }
     addEventListener('keydown', key)
-    return () => { stop = true; removeEventListener('keydown', key); stream.current?.getTracks().forEach(x => x.stop()); wake?.release?.() }
+    return () => { stop = true; off(); document.removeEventListener('visibilitychange', screen); removeEventListener('keydown', key); stream.current?.getTracks().forEach(x => x.stop()); wake?.release?.() }
   }, [])
   const light = () => { const v = !torch; stream.current?.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: v } as any] }).then(() => setTorch(v)).catch(() => {}) }
   const g = last && grade(last, e.codes, e.struct, e.score), st = last && findStudent(cls.value, last.sbd), b = last && bad(last, e)
   return <div class="live" role="dialog" aria-label={t('scan.camera')}>
     <video ref={vid} playsInline muted /><svg ref={box} preserveAspectRatio="xMidYMid meet"><polygon ref={poly} /></svg>
     <header><Btn kind="quiet" icon={<X size={24} />} aria-label={t('close')} onClick={onClose} /><b>{t('scan.count', { n })}</b>{torch !== null ? <Btn kind="quiet" icon={torch ? <ZapOff size={22} /> : <Zap size={22} />} aria-label={t('scan.torch')} onClick={light} /> : <span class="ghost" />}</header>
-    {err && <div class="blank"><p>{inAppBrowser ? t('err.inApp') : t('err.camera')}</p><Btn kind="main" onClick={() => pickFile('image/*', false, onFiles, true)}>{t('scan.native')}</Btn></div>}
+    {err && <div class="blank"><p>{t(err)}</p><Btn kind="main" onClick={() => pickFile('image/*', false, onFiles, true)}>{t('scan.native')}</Btn></div>}
     {!err && <footer>{last && g && <button type="button" key={last.id + last.at} class={`result${b ? ' bad' : ''}`} onClick={() => { review.value = last.id; onClose() }}><strong>{g.ok ? fmt(g.total) : '–'}</strong><span><b>{st?.name ?? (last.sbd || t('noSbd'))}</b><small>{b ? issues(last, e)[0] : `${t('code')} ${last.code}`}</small></span></button>}
       <div class="ctl"><button type="button" class="autobtn" aria-pressed={auto} onClick={() => setSettings({ auto: !auto })}>{t('scan.auto')}</button><button type="button" class="shutter" aria-label={t('scan.shoot')} aria-busy={busy} onClick={() => shot.current()} /><span class="ghost" /></div></footer>}
   </div>
@@ -118,6 +130,7 @@ function Live({ e, s, onClose, onFiles }: { e: Exam; s: Template; onClose: () =>
 
 /* ---------- xem và sửa một bài ---------- */
 export function Review({ e }: { e: Exam }) {
+  useBack(() => { review.value = null })
   const p = papers.value.find(x => x.id === review.value)
   const [url, setUrl] = useState('')
   useEffect(() => { let u = ''; setUrl(''); if (p?.hasImage) db.get<Blob>('images', p.id).then(b => { if (b) setUrl(u = URL.createObjectURL(b)) }); return () => { if (u) URL.revokeObjectURL(u) } }, [p?.id, p?.at])

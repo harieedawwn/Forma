@@ -14,10 +14,10 @@ import { printPage, saveFile } from '../core/platform'
 import { t, type TKey } from '../i18n'
 import { Btn, Field, Num, pickFile, Seg, Stepper, Switch, Text, useDrop } from './kit'
 import { sheetPdf } from './TabPhieu'
-import { QrScan } from './Qr'
+import { QrScan, saveError } from './Qr'
 import { printHtml } from './print'
 
-export const docError = (e: unknown) => { const m = (e as Error).message; toast(t((['oldDoc', 'notDocx', 'noQuestions', 'scannedPdf'].includes(m) ? `err.${m}` : 'err.any') as TKey), 'bad') }
+export const docError = (e: unknown) => { const m = (e as Error).message; toast(t((['oldDoc', 'notDocx', 'noQuestions', 'scannedPdf', 'empty', 'tooBig'].includes(m) ? `err.${m}` : 'err.any') as TKey), 'bad') }
 
 export function TabDe({ e }: { e: Exam }) {
   useEffect(() => { loadDoc(e).catch(docError) }, [e.id])
@@ -41,13 +41,13 @@ function WithDoc({ e }: { e: Exam }) {
   const lock = () => { if (!e.locked) patchExam({ locked: true }) }
   const downloadOrigin = async () => {
     setOrigBusy(true)
-    try { const d = await exportOrigin(e, s); await saveFile(`${e.name} (${t('de.originFile')}).docx`, d, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') } catch (x) { console.error(x); toast(t('err.any'), 'bad') } finally { setOrigBusy(false) }
+    try { const d = await exportOrigin(e, s); await saveFile(`${e.name} (${t('de.originFile')}).docx`, d, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') } catch (x) { saveError(x) } finally { setOrigBusy(false) }
   }
   const downloadMix = async () => {
     setZip(0)
-    try { const z = await packZip(e, s, await sheetPdf(e, [undefined]).catch(() => null), (a, b) => setZip(a / b)); await saveFile(`${e.name}.zip`, z, 'application/zip'); lock() } catch (x) { console.error(x); toast(t('err.any'), 'bad') } finally { setZip(null) }
+    try { const z = await packZip(e, s, await sheetPdf(e, [undefined]).catch(() => null), (a, b) => setZip(a / b)); await saveFile(`${e.name}.zip`, z, 'application/zip'); lock() } catch (x) { saveError(x) } finally { setZip(null) }
   }
-  const print = async () => { await printHtml((cur ? [cur] : Object.keys(e.codes)).map(c => `<article class="paper">${examHtml(e, s, c)}</article>`).join(''), () => printPage(e.name)); lock() }
+  const print = async () => { try { await printHtml((cur ? [cur] : Object.keys(e.codes)).map(c => `<article class="paper">${examHtml(e, s, c)}</article>`).join(''), () => printPage(e.name)); lock() } catch (x) { saveError(x) } }
   const updateCustomCode = (idx: number, raw: string) => {
     const val = raw.trim()
     if (!/^\d{2,6}$/.test(val)) return toast(t('err.code'), 'bad')
@@ -102,7 +102,7 @@ function WithDoc({ e }: { e: Exam }) {
     </aside>
     <main class="stage">
       <div class="codes"><div class="codetabs" role="tablist" aria-label={t('code')}><button role="tab" aria-selected={!cur} onClick={() => setCode('')}>{t('de.origin')}</button>{Object.keys(e.codes).map(c => <button role="tab" key={c} aria-selected={cur === c} onClick={() => setCode(c)}>{c}</button>)}</div>
-        <Btn kind="quiet" icon={<FileUp size={16} />} onClick={() => pickFile('.docx,.pdf', false, f => importDoc(f[0], e).catch(docError))}>{t('de.replace')}</Btn></div>
+        <Btn kind="quiet" icon={<FileUp size={16} />} onClick={() => e.locked ? toast(t('err.locked'), 'bad') : pickFile('.docx,.pdf', false, f => importDoc(f[0], e).catch(docError))}>{t('de.replace')}</Btn></div>
       <div class="desk" ref={view} tabIndex={0} aria-label={t('de.view')} role="region"><article class="paper" key={cur} dangerouslySetInnerHTML={{ __html: html }} /></div>
       {noKey.length > 0 && !sel && <p class="stage-note">{t('de.noKey', { n: noKey.length })}</p>}
     </main>
@@ -128,7 +128,7 @@ const Info = ({ e, full }: { e: Exam; full?: boolean }) => <div class="group">
 const PresetPicker = ({ e }: { e: Exam }) => {
   const cur = matchPreset(e)?.id ?? ''
   return <Field label={t('de.preset')}>
-    <select aria-label={t('de.preset')} value={cur} onChange={ev => { const id = ev.currentTarget.value; if (id) applyExamPreset(id) }}>
+    <select aria-label={t('de.preset')} value={cur} onChange={ev => { const id = ev.currentTarget.value; if (!id) return; applyExamPreset(id); const p = PRESETS.find(x => x.id === id)!; if (e.docName && (p.struct.n1 !== e.struct.n1 || p.struct.n2 !== e.struct.n2 || p.struct.n3 !== e.struct.n3)) { ev.currentTarget.value = cur; toast(t('de.presetKeep', { a: e.struct.n1, b: e.struct.n2, c: e.struct.n3 }), 'info') } }}>
       <option value="">{t('de.presetCustom')}</option>
       {PRESETS.map(p => <option key={p.id} value={p.id}>{t(p.label)} ({t('de.presetMeta', { a: p.struct.n1, b: p.struct.n2, c: p.struct.n3, m: p.minutes })})</option>)}
     </select>

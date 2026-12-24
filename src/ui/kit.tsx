@@ -2,6 +2,7 @@ import type { ButtonHTMLAttributes, ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { Minus, Plus, X } from 'lucide-preact'
 import { t } from '../i18n'
+import { useBack } from './back'
 
 type BtnProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'icon'> & { kind?: 'main' | 'plain' | 'quiet' | 'bad'; icon?: ComponentChildren; busy?: boolean }
 export const Btn = ({ kind = 'plain', icon, busy, children, class: c, ...p }: BtnProps) =>
@@ -16,7 +17,7 @@ export function Text({ value, onSave, ...p }: { value: string; onSave: (v: strin
     onFocus={e => setDraft(e.currentTarget.value)}
     onInput={e => setDraft(e.currentTarget.value)}
     onBlur={e => { const s = e.currentTarget.value; setDraft(null); if (e.currentTarget.value !== value) e.currentTarget.value = value; if (s !== value) onSave(s) }}
-    onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} />
+    onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) e.currentTarget.blur() }} />
 }
 export function Num({ value, min = 0, max = Infinity, onSave, ...p }: { value: number; min?: number; max?: number; onSave: (v: number) => void } & Record<string, any>) {
   return <Text inputMode="decimal" {...p} value={String(value).replace('.', ',')} onSave={s => { const clean = s.trim().replace(',', '.'); if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(clean)) { const n = parseFloat(clean); if (isFinite(n)) onSave(Math.max(min, Math.min(max, n))) } }} />
@@ -32,8 +33,11 @@ export function Seg<T extends string>({ value, options, onChange, label }: { val
 }
 export function Modal({ title, onClose, children, wide, foot }: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean; foot?: ComponentChildren }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close() }, [])
-  return <dialog ref={ref} class={`modal${wide ? ' wide' : ''}`} onCancel={e => { e.preventDefault(); onClose() }} onClick={e => { if (e.target === ref.current) onClose() }}>
+  // bôi đen chữ rồi thả chuột ra ngoài không được tính là bấm ra ngoài; hộp thoại nhập liệu lớn chỉ đóng bằng nút
+  const outside = useRef(false)
+  useBack(onClose)
+  useEffect(() => { const d = ref.current!; if (d.showModal) d.showModal(); else d.setAttribute('open', ''); return () => d.close?.() }, [])
+  return <dialog ref={ref} class={`modal${wide ? ' wide' : ''}`} onCancel={e => { e.preventDefault(); onClose() }} onPointerDown={e => { outside.current = e.target === ref.current }} onClick={e => { if (!wide && outside.current && e.target === ref.current) onClose() }}>
     <div class="modal-in"><header><h2>{title}</h2><Btn kind="quiet" icon={<X size={20} />} aria-label={t('close')} onClick={onClose} /></header><div class="modal-body">{children}</div>{foot && <footer>{foot}</footer>}</div></dialog>
 }
 /** Bấm lần đầu để hỏi, bấm lần nữa mới làm. */

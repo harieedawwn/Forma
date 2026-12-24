@@ -1,6 +1,10 @@
 /** Kho lưu trên máy. store: exams, papers, classes, sheets, docs (file Word gốc), images (ảnh phiếu đã nắn), bank (kho câu hỏi). */
 const STORES = ['exams', 'papers', 'classes', 'sheets', 'docs', 'images', 'bank'] as const
 export type Store = (typeof STORES)[number]
+/** Báo cho tab khác biết dữ liệu vừa đổi. */
+const bc = typeof BroadcastChannel === 'function' ? new BroadcastChannel('forma') : null
+const tell = (s: Store | Store[]) => { try { bc?.postMessage(s) } catch { /* không bắt buộc */ } }
+export const onOtherTab = (f: () => void) => { if (bc) bc.onmessage = f }
 let conn: Promise<IDBDatabase> | null = null
 const open = () => conn ??= new Promise((ok, no) => {
   const r = indexedDB.open('forma', 2)
@@ -12,12 +16,17 @@ const open = () => conn ??= new Promise((ok, no) => {
       }
     }
   }
-  r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); conn = null }; ok(r.result) }
-  r.onerror = () => { conn = null; no(r.error) }
+  // tab khác đang mở bản cũ giữ khoá: báo lỗi sau 8 giây thay vì quay vòng mãi
+  const late = setTimeout(() => { conn = null; no(new Error('dbBlocked')) }, 8000)
+  r.onsuccess = () => { clearTimeout(late); r.result.onversionchange = () => { r.result.close(); conn = null }; r.result.onclose = () => { conn = null }; ok(r.result) }
+  r.onerror = () => { clearTimeout(late); conn = null; no(r.error) }
 })
 async function tx<T>(s: Store | Store[], mode: IDBTransactionMode, f: (t: IDBTransaction) => IDBRequest<T> | void): Promise<T> {
-  const d = await open()
-  return new Promise((ok, no) => { const t = d.transaction(s, mode); const r = f(t); t.oncomplete = () => ok(r ? r.result : undefined as T); t.onerror = t.onabort = () => no(t.error) })
+  // iPhone hay tự ngắt kết nối khi app nằm nền: mở lại một lần rồi làm tiếp
+  try { return await once(await open(), s, mode, f) } catch (e) { if (!/InvalidState|Unknown|Connection/i.test(`${(e as Error)?.name} ${(e as Error)?.message}`)) throw e; conn = null; return once(await open(), s, mode, f) }
+}
+function once<T>(d: IDBDatabase, s: Store | Store[], mode: IDBTransactionMode, f: (t: IDBTransaction) => IDBRequest<T> | void): Promise<T> {
+  return new Promise((ok, no) => { const t = d.transaction(s, mode); const r = f(t); t.oncomplete = () => { if (mode === 'readwrite') tell(s); ok(r ? r.result : undefined as T) }; t.onerror = t.onabort = () => no(t.error) })
 }
 export const db = {
   get: <T>(s: Store, k: string) => tx<T | undefined>(s, 'readonly', t => t.objectStore(s).get(k)),

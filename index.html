@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Forma - Đảo đề và chấm trắc nghiệm</title>
 <meta name="description" content="Đảo đề Word, in phiếu trả lời, chấm bằng camera và xuất bảng điểm. Chạy ngay trên máy, không cần mạng.">
 <meta name="theme-color" content="#1f4d3f">
@@ -17,5 +17,9 @@ window.zaloJSV2=window.zaloJSV2||{};
 try{var s=JSON.parse(localStorage.getItem('forma')||'{}');if(s.theme&&s.theme!=='auto')document.documentElement.dataset.theme=s.theme}catch(e){}
 </script>
 </head>
-<body><div id="app"></div><script type="module" src="/src/main.tsx"></script></body>
+<body><div id="app"></div><noscript>Hãy bật JavaScript để dùng Forma.</noscript>
+<script>
+// app không khởi động được (trình duyệt quá cũ, mạng đứt giữa chừng) thì nói rõ, đừng để màn hình trống
+setTimeout(function(){if(window.__up)return;var d=document.getElementById('app');if(d.firstChild)return;d.innerHTML='<div style="color:#f4f7f0;font:16px/1.6 sans-serif;padding:15vh 24px;text-align:center"><p style="font-size:20px;font-weight:600">Forma chưa mở được</p><p>Hãy cập nhật Chrome hoặc Safari lên bản mới, kiểm tra mạng rồi thử lại.</p><button onclick="location.reload()" style="margin-top:16px;font:600 16px sans-serif;padding:12px 24px;border:0;border-radius:12px;background:#fdfefd;color:#1f5c49">Thử lại</button></div>'},9000);
+</script><script type="module" src="/src/main.tsx"></script></body>
 </html>

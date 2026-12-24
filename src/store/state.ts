@@ -5,7 +5,7 @@ import { autoScore } from '../core/score'
 import { applyPreset, PRESETS } from '../core/presets'
 import { formaTemplate } from '../core/sheet'
 import { uid } from '../core/rng'
-import { db } from './db'
+import { db, onOtherTab } from './db'
 import { t } from '../i18n'
 
 export interface Settings { school: string; theme: 'auto' | 'light' | 'dark'; size: number; strict: number; sound: boolean; auto: boolean; fsAsk: boolean }
@@ -15,7 +15,8 @@ const load = (): Settings => {
   try {
     const saved = JSON.parse(localStorage.getItem('forma') ?? '{}')
     if (saved && saved.school === OLD_SCHOOL) saved.school = DEF.school
-    return { ...DEF, ...saved }
+    const s: Settings = { ...DEF, ...saved }, num = (v: unknown, a: number, b: number, d: number) => typeof v === 'number' && isFinite(v) ? Math.max(a, Math.min(b, v)) : d
+    return { school: typeof s.school === 'string' ? s.school.slice(0, 120) : DEF.school, theme: ['auto', 'light', 'dark'].includes(s.theme) ? s.theme : 'auto', size: num(s.size, 80, 140, 100), strict: num(s.strict, 0, 1, 0.5), sound: s.sound !== false, auto: s.auto !== false, fsAsk: s.fsAsk !== false }
   } catch { return DEF }
 }
 export const settings = signal<Settings>(load())
@@ -27,10 +28,14 @@ effect(() => {
   r.style.setProperty('--zoom', String(s.size / 100))
 })
 
+addEventListener('storage', e => { if ((e as StorageEvent).key === 'forma') settings.value = load() })
+
 /* ---------- đường dẫn ---------- */
+/** Zalo, Facebook hay gắn thêm ?zarsrc=… vào cuối đường dẫn: cắt bỏ. */
+const here = () => { const h = location.hash.slice(1).split(/[?&]/)[0]; return h.startsWith('/') ? h : '/' }
 export type Step = 'de' | 'phieu' | 'cham' | 'diem'
-export const route = signal(location.hash.slice(1) || '/')
-addEventListener('hashchange', () => { route.value = location.hash.slice(1) || '/' })
+export const route = signal(here())
+addEventListener('hashchange', () => { route.value = here() })
 export const go = (p: string) => { location.hash = p }
 export const page = computed(() => {
   const [, a = '', b = '', c = ''] = route.value.split('/')
@@ -55,25 +60,46 @@ export const exam = computed(() => page.value.at === 'exam' ? exams.value.find(e
 export const cls = computed(() => classes.value.find(c => c.id === exam.value?.classId))
 export const BUILTIN = builtins as unknown as Template[]
 
-const fail = (e: unknown) => { console.error(e); toast(t('err.save'), 'bad') }
+const fail = (e: unknown) => { console.error(e); toast(t((e as Error)?.message === 'dbBlocked' ? 'err.blocked' : (e as Error)?.name === 'QuotaExceededError' ? 'err.full' : 'err.save'), 'bad') }
+/** Bù những trường thiếu của bản ghi cũ hoặc hỏng, để một bài lỗi không kéo sập cả danh sách. */
+export function fixExam(e: any): Exam | null {
+  if (!e || typeof e.id !== 'string') return null
+  const d = newExam(''), n = (v: unknown, b: number) => typeof v === 'number' && isFinite(v) && v >= 0 ? v : b, arr = (v: unknown) => Array.isArray(v) ? v : []
+  const struct = { n1: n(e.struct?.n1, 0), n2: n(e.struct?.n2, 0), n3: n(e.struct?.n3, 0) }, codes: Exam['codes'] = {}
+  for (const [k, v] of Object.entries(e.codes ?? {}) as [string, any][]) codes[k] = { p1: arr(v?.p1), p2: arr(v?.p2), p3: arr(v?.p3) }
+  const okScore = e.score && isFinite(e.score.p1) && isFinite(e.score.p3) && Array.isArray(e.score.p2) && e.score.p2.length === 4
+  return { ...d, ...e, name: typeof e.name === 'string' && e.name ? e.name : t('exam.new'), subject: String(e.subject ?? ''), at: n(e.at, Date.now()), minutes: n(e.minutes, 45), struct, codes, score: okScore ? e.score : autoScore(struct), sheet: typeof e.sheet === 'string' ? e.sheet : 'auto', sbdDigits: Math.max(2, Math.min(10, n(e.sbdDigits, 6))), codeDigits: Math.max(2, Math.min(6, n(e.codeDigits, 4))), opts: { ...d.opts, ...e.opts, count: Math.max(1, Math.min(200, n(e.opts?.count, 4))), start: /^\d{2,6}$/.test(e.opts?.start) ? e.opts.start : '1201', lockQ: arr(e.opts?.lockQ), lockO: arr(e.opts?.lockO) } }
+}
+const fixPaper = (p: any): Paper | null => p && typeof p.id === 'string' && Array.isArray(p.p1) && Array.isArray(p.p2) && Array.isArray(p.p3) ? { ...p, sbd: String(p.sbd ?? ''), code: String(p.code ?? ''), flags: Array.isArray(p.flags) ? p.flags : [] } : null
+const real = <T,>(a: (T | null)[]) => a.filter((x): x is T => !!x)
+async function pull() {
+  const [e, c, s, b] = await Promise.all([db.all<Exam>('exams'), db.all<ClassRoom>('classes'), db.all<Template>('sheets'), db.all<BankQuestion>('bank')])
+  batch(() => { exams.value = real(e.map(fixExam)).sort((a, b) => b.at - a.at); classes.value = c.filter(k => k?.id && Array.isArray(k.students)).sort((a, b) => String(a.name).localeCompare(String(b.name), 'vi', { numeric: true })); customSheets.value = s.filter(k => k?.id && Array.isArray(k.zones)); bank.value = b.filter(q => q?.id && typeof q.blocksXml === 'string').sort((x, y) => y.createdAt - x.createdAt) })
+}
 export async function boot() {
   try {
-    const [e, c, s, b] = await Promise.all([db.all<Exam>('exams'), db.all<ClassRoom>('classes'), db.all<Template>('sheets'), db.all<BankQuestion>('bank')])
-    batch(() => { exams.value = e.sort((a, b) => b.at - a.at); classes.value = c.sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true })); customSheets.value = s; bank.value = b.sort((x, y) => y.createdAt - x.createdAt) })
+    await pull()
     navigator.storage?.persist?.().catch(() => {})
   } catch (e) { fail(e) }
   ready.value = true
 }
 let loaded = ''
-effect(() => { const id = page.value.at === 'exam' ? page.value.id : ''; if (id === loaded) return; loaded = id; papers.value = []; if (id) db.papers<Paper>(id).then(p => { if (loaded === id) papers.value = p.sort((a, b) => b.at - a.at) }).catch(fail) })
+effect(() => { const id = page.value.at === 'exam' ? page.value.id : ''; if (id === loaded) return; loaded = id; papers.value = []; if (id) db.papers<Paper>(id).then(p => { if (loaded === id) papers.value = real(p.map(fixPaper)).sort((a, b) => b.at - a.at) }).catch(fail) })
 
 const timers = new Map<string, number>()
 export function saveExam(e: Exam) {
+  // bài mới ghi ngay, chỉ gom các lần sửa liên tiếp
+  if (!exams.value.some(x => x.id === e.id)) db.put('exams', e.id, e).catch(fail)
   exams.value = exams.value.some(x => x.id === e.id) ? exams.value.map(x => x.id === e.id ? e : x) : [e, ...exams.value]
   clearTimeout(timers.get(e.id)); timers.set(e.id, window.setTimeout(() => { timers.delete(e.id); db.put('exams', e.id, e).catch(fail) }, 250))
 }
-/** ghi ngay những gì đang chờ khi app bị ẩn */
-addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') for (const [id, h] of timers) { clearTimeout(h); timers.delete(id); const e = exams.value.find(x => x.id === id); if (e) db.put('exams', id, e).catch(() => {}) } })
+/** Hai tab cùng mở: tab kia vừa ghi thì nạp lại, khỏi ghi đè dữ liệu cũ lên. */
+let again = 0
+onOtherTab(() => { clearTimeout(again); again = window.setTimeout(async () => { if (timers.size) return; try { await pull(); const id = loaded; if (id) { const p = await db.papers<Paper>(id); if (loaded === id) papers.value = real(p.map(fixPaper)).sort((a, b) => b.at - a.at) } } catch { /* lần ghi sau sẽ thử lại */ } }, 350) })
+/** ghi ngay những gì đang chờ khi app bị ẩn hoặc đóng */
+const flush = () => { for (const [id, h] of timers) { clearTimeout(h); timers.delete(id); const e = exams.value.find(x => x.id === id); if (e) db.put('exams', id, e).catch(() => {}) } }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush() })
+addEventListener('pagehide', flush)
 export const patchExam = (p: Partial<Exam>) => { const e = exam.value; if (e) saveExam({ ...e, ...p }) }
 export const applyExamPreset = (presetId: string) => {
   const e = exam.value, p = PRESETS.find(x => x.id === presetId)
@@ -158,8 +184,11 @@ export interface Toast { id: number; text: string; kind: 'ok' | 'bad' | 'info'; 
 export const toasts = signal<Toast[]>([])
 let tid = 0
 export function toast(text: string, kind: Toast['kind'] = 'info', action?: Toast['action']) {
+  if (toasts.value.some(x => x.text === text)) return
   const id = ++tid; toasts.value = [...toasts.value.slice(-2), { id, text, kind, action }]
   setTimeout(() => { toasts.value = toasts.value.filter(x => x.id !== id) }, action ? 7000 : 3500)
 }
+/** File được mở bằng Forma từ hệ điều hành, hoặc thả ra ngoài vùng nhận. */
+export const inbox = signal<File[]>([])
 export type Dialog = 'settings' | 'send' | 'receive' | null
 export const dialog = signal<Dialog>(null)

@@ -1,7 +1,7 @@
-import { useState } from 'preact/hooks'
+import { useEffect, useState } from 'preact/hooks'
 import { BookOpen, FileText, FileUp, QrCode, Trash2 } from 'lucide-preact'
 import { importDoc } from '../store/doc'
-import { bank, dialog, exams, go, removeExam, saveExam, toast } from '../store/state'
+import { bank, dialog, exams, go, inbox, removeExam, saveExam, toast } from '../store/state'
 import { sampleDocx } from '../core/sample'
 import { t } from '../i18n'
 import { Btn, Danger, Mark, pickFile, useDrop } from './kit'
@@ -11,6 +11,7 @@ import { gunzip } from '../core/pack'
 
 export function Home() {
   const [busy, setBusy] = useState(false)
+  useEffect(() => { const f = inbox.value; if (f.length && !busy) { inbox.value = []; take(f) } }, [inbox.value])
   const take = async (fs: File[]) => {
     const f = fs[0]
     setBusy(true)

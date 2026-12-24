@@ -3,11 +3,12 @@ import { CircleAlert, Download, Printer } from 'lucide-preact'
 import type { Exam, Template } from '../core/types'
 import { A4, drawSheet, grayPdf, type SheetLabels } from '../core/sheet'
 import { cell } from '../core/omr'
-import { BUILTIN, customSheets, go, patchExam, settings, sheetOf, toast } from '../store/state'
+import { BUILTIN, customSheets, go, patchExam, settings, sheetOf } from '../store/state'
 import { printPage, saveFile } from '../core/platform'
 import { t } from '../i18n'
 import { Btn, Field, Stepper, Switch } from './kit'
 import { printHtml } from './print'
+import { saveError } from './Qr'
 
 const labels = (): SheetLabels => ({ name: t('sheet.name'), cls: t('sheet.class'), date: t('sheet.date'), sbd: t('sbd'), code: t('code'), part1: t('part1').toUpperCase(), part2: t('part2').toUpperCase(), part3: t('part3').toUpperCase(), q: t('question'), yes: t('yes'), no: t('no'), how: t('sheet.how') })
 async function render(e: Exam, width: number, pre?: string) {
@@ -37,7 +38,7 @@ export function TabPhieu({ e }: { e: Exam }) {
   const full = auto ? undefined : [...BUILTIN, ...customSheets.value].find(x => x.id === e.sheet), small = full && (full.struct.n1 < e.struct.n1 || full.struct.n2 < e.struct.n2 || full.struct.n3 < e.struct.n3), big = auto && (e.struct.n1 > 40 || e.struct.n2 > 8 || e.struct.n3 > 6), wrong = codes.length > 0 && codes.some(c => c.length > s.codeDigits)
   const pick = (id: string) => { const b = [...BUILTIN, ...customSheets.value].find(x => x.id === id); patchExam({ sheet: id, codeDigits: b ? b.codeDigits : Math.max(2, codes[0]?.length ?? 4), sbdDigits: b ? e.sbdDigits : Math.min(8, e.sbdDigits) }) }
   const pages = () => pre ? codes : [undefined]
-  const run = async (f: () => Promise<void>) => { setBusy(true); try { await f(); if (pre) patchExam({ locked: true }) } catch (x) { console.error(x); toast(t('err.any'), 'bad') } finally { setBusy(false) } }
+  const run = async (f: () => Promise<void>) => { setBusy(true); try { await f(); if (pre) patchExam({ locked: true }) } catch (x) { saveError(x) } finally { setBusy(false) } }
   const dl = () => run(async () => { const p = await sheetPdf(e, pages()); if (p) await saveFile(`${t('step.phieu')} ${e.name}.pdf`, p, 'application/pdf') })
   const print = () => run(async () => { const im: string[] = []; for (const c of pages()) im.push((await render(e, 1654, c)).toDataURL('image/png')); await printHtml(im.map(u => `<img class="full" src="${u}" alt="">`).join(''), () => printPage(e.name), true) })
   const row = (id: string, name: string, sub: string) => <button type="button" role="radio" aria-checked={e.sheet === id} class="pick" onClick={() => pick(id)}><i /><span><b>{name}</b><small>{sub}</small></span></button>

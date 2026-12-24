@@ -1,9 +1,10 @@
 /** Chuyển bài giữa hai máy: file .forma hoặc chuỗi QR chạy liên tục, không cần mạng. */
 import type { BankMedia, BankQuestion, ClassRoom, Exam, Paper, Template } from './types'
 import { hash } from './rng'
-export interface Pack { v: 1; exams: Exam[]; papers: Paper[]; classes: ClassRoom[]; sheets: Template[]; bank?: BankQuestion[] }
+import { gz, ungz } from './zip'
+import { cleanHtml } from './clean'
+export interface Pack { v: 1; exams: Exam[]; papers: Paper[]; classes: ClassRoom[]; sheets: Template[]; bank?: BankQuestion[]; /** file Word gốc theo id bài, chỉ có trong bản sao lưu */ docs?: Record<string, Uint8Array> }
 
-const pipe = async (u: Uint8Array, s: CompressionStream | DecompressionStream) => new Uint8Array(await new Response(new Response(u as BodyInit).body!.pipeThrough(s as any)).arrayBuffer())
 const b64 = (u: Uint8Array) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s) }
 const un64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0))
 const encodeBank = (items?: BankQuestion[]) => items?.map(q => q.media ? {
@@ -22,16 +23,17 @@ const decodeMedia = (raw: unknown): Record<string, BankMedia> | undefined => {
   return Object.keys(out).length ? out : undefined
 }
 export const gzip = (o: unknown) => {
-  const payload = o && typeof o === 'object' && 'bank' in (o as any) ? { ...(o as any), bank: encodeBank((o as any).bank) } : o
-  return pipe(new TextEncoder().encode(JSON.stringify(payload)), new CompressionStream('gzip'))
+  const p = o as any, payload = p && typeof p === 'object' ? { ...p, ...(p.bank ? { bank: encodeBank(p.bank) } : {}), ...(p.docs ? { docs: Object.fromEntries(Object.entries(p.docs as Record<string, Uint8Array>).map(([k, v]) => [k, b64(v)])) } : {}) } : o
+  return gz(new TextEncoder().encode(JSON.stringify(payload)))
 }
 export async function gunzip(u: Uint8Array): Promise<Pack> {
-  const p = JSON.parse(new TextDecoder().decode(await pipe(u, new DecompressionStream('gzip'))))
+  const p = JSON.parse(new TextDecoder().decode(await ungz(u)))
   if (p?.v !== 1 || !Array.isArray(p.exams)) throw new Error('badPack')
   const str = (x: unknown) => typeof x === 'string'
   p.exams = p.exams.filter((e: Exam) => str(e?.id) && str(e?.name) && e.struct && e.codes && e.score && e.opts)
   p.papers = (p.papers ?? []).filter((x: Paper) => str(x?.id) && str(x?.examId) && Array.isArray(x.p1) && Array.isArray(x.p2) && Array.isArray(x.p3)).map((x: Paper) => ({ ...x, flags: x.flags ?? [] }))
   p.classes = (p.classes ?? []).filter((c: ClassRoom) => str(c?.id) && Array.isArray(c.students)); p.sheets = (p.sheets ?? []).filter((s: Template) => str(s?.id) && Array.isArray(s.zones))
+  p.docs = p.docs && typeof p.docs === 'object' ? Object.fromEntries(Object.entries(p.docs).filter(([, v]) => str(v)).map(([k, v]) => [k, un64(v as string)])) : undefined
   if (Array.isArray(p.bank)) {
     p.bank = p.bank
       .filter((q: any) => str(q?.id) && ['mc', 'tf', 'sa'].includes(q?.type) && str(q?.blocksXml))
@@ -41,7 +43,7 @@ export async function gunzip(u: Uint8Array): Promise<Pack> {
         subject: str(q.subject) ? q.subject : '', chapter: str(q.chapter) ? q.chapter : '',
         lesson: str(q.lesson) ? q.lesson : '', answer: str(q.answer) ? q.answer : '',
         blocksXml: q.blocksXml, media: decodeMedia(q.media),
-        previewHtml: str(q.previewHtml) ? q.previewHtml : '', searchText: str(q.searchText) ? q.searchText : '',
+        previewHtml: str(q.previewHtml) ? cleanHtml(q.previewHtml) : '', searchText: str(q.searchText) ? q.searchText : '',
         createdAt: typeof q.createdAt === 'number' ? q.createdAt : Date.now(),
       }))
   }

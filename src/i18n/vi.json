@@ -369,5 +369,17 @@
   "err.students": "Không thấy tên học sinh nào. Hãy kiểm tra lại danh sách",
   "err.sheet": "Không đọc được mẫu phiếu này. Hãy kiểm tra file hoặc chọn mẫu khác",
   "err.camera": "Không mở được camera. Hãy cho phép dùng camera hoặc chọn ảnh",
-  "err.inApp": "Trình duyệt trong ứng dụng này không cho dùng camera. Hãy mở bằng Chrome hoặc Safari"
+  "err.inApp": "Trình duyệt trong ứng dụng này không cho dùng camera. Hãy mở bằng Chrome hoặc Safari",
+  "crash": "Màn hình này gặp lỗi. Dữ liệu của bạn vẫn còn trên máy",
+  "crash.reload": "Tải lại",
+  "crash.home": "Về trang đầu",
+  "err.blocked": "Forma đang mở ở tab khác. Hãy đóng các tab đó rồi tải lại",
+  "err.full": "Máy đã hết chỗ lưu. Hãy xoá bớt bài cũ hoặc dọn bộ nhớ",
+  "err.empty": "File này trống. Hãy chọn file khác",
+  "err.tooBig": "File quá lớn. Hãy chọn file dưới 150 MB",
+  "err.noCamera": "Không tìm thấy camera trên máy này. Hãy chọn ảnh hoặc PDF",
+  "err.camBusy": "Camera đang được ứng dụng khác dùng. Hãy đóng ứng dụng đó rồi thử lại",
+  "err.inAppSave": "Trình duyệt trong ứng dụng này không cho tải hoặc in. Hãy mở bằng Chrome hoặc Safari",
+  "err.locked": "Đề đã tải hoặc in. Hãy mở khoá trước khi thay file",
+  "de.presetKeep": "Giữ nguyên số câu của file ({a} - {b} - {c}), chỉ đổi thời gian và thang điểm"
 }

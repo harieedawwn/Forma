@@ -21,16 +21,18 @@ export interface DocState { id: string; src: Source; parsed: Parsed; images: Ima
 export const docState = signal<DocState | null>(null)
 export const docBusy = signal(false)
 
-async function mount(id: string, data: ArrayBuffer): Promise<DocState> {
-  docState.value?.images.forEach(u => URL.revokeObjectURL(u))
+async function read(id: string, data: ArrayBuffer): Promise<DocState> {
   const src = await openDocx(data), parsed = parseExam(src), s: DocState = { id, src, parsed, images: await loadImages(src), bare: lacksHeader(parsed) }
-  docState.value = s; return s
+  return s
 }
+/** Chỉ thay đề đang mở khi đề mới đã đọc xong, để file hỏng không làm mất đề cũ. */
+function mount(s: DocState) { const old = docState.value; docState.value = s; if (old && old !== s) setTimeout(() => old.images.forEach(u => URL.revokeObjectURL(u)), 1000) }
+let turn = 0
 export async function loadDoc(e: Exam) {
   if (docState.value?.id === e.id) return
-  docState.value = null; if (!e.docName) return
+  const me = ++turn; docState.value = null; if (!e.docName) { docBusy.value = false; return }
   docBusy.value = true
-  try { const d = await db.get<ArrayBuffer>('docs', e.id); if (d) await mount(e.id, d) } finally { docBusy.value = false }
+  try { const d = await db.get<ArrayBuffer>('docs', e.id); if (d) { const s = await read(e.id, d); if (me === turn) mount(s) } } finally { if (me === turn) docBusy.value = false }
 }
 
 /** Tính lại mã đề và đáp án. Bài đã khoá chỉ cập nhật đáp án, không đổi thứ tự. */
@@ -43,10 +45,15 @@ export function reshuffle(e: Exam, p: Parsed): Exam {
 }
 
 export async function importDoc(file: File, into?: Exam): Promise<Exam> {
-  docBusy.value = true
+  docBusy.value = true; turn++
   try {
     if (/\.doc$/i.test(file.name)) throw new Error('oldDoc')
-    const isPdf = /\.pdf$/i.test(file.name)
+    if (!file.size) throw new Error('empty')
+    if (file.size > 150e6) throw new Error('tooBig')
+    // xem ruột file thay vì tin cái đuôi: .doc đổi tên thành .docx, PDF thiếu đuôi…
+    const head = new Uint8Array(await file.slice(0, 5).arrayBuffer())
+    if (head[0] === 0xd0 && head[1] === 0xcf) throw new Error('oldDoc')
+    const isPdf = head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46
     let data: ArrayBuffer
     if (isPdf) {
       const bytes = await pdfToDocx(await file.arrayBuffer())
@@ -56,11 +63,11 @@ export async function importDoc(file: File, into?: Exam): Promise<Exam> {
     }
     const base = into ?? newExam(file.name.replace(/\.(?:docx|pdf)$/i, '').replace(/[_]+/g, ' ').trim())
     let s: DocState
-    try { s = await mount(base.id, data) } catch { throw new Error('notDocx') }
-    if (!s.parsed.questions.length) { docState.value = null; throw new Error('noQuestions') }
-    const docName = isPdf ? file.name.replace(/\.pdf$/i, '.docx') : file.name
+    try { s = await read(base.id, data) } catch { throw new Error('notDocx') }
+    if (!s.parsed.questions.length) throw new Error('noQuestions')
+    const docName = isPdf ? file.name.replace(/\.pdf$/i, '') + '.docx' : file.name
     const e = reshuffle({ ...base, docName, keyFix: undefined, locked: false, plans: undefined, opts: { ...base.opts, lockQ: [], lockO: [], header: s.bare } }, s.parsed)
-    await db.put('docs', e.id, data); saveExam(e); return e
+    await db.put('docs', e.id, data); mount(s); saveExam(e); return e
   } finally { docBusy.value = false }
 }
 

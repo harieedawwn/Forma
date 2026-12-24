@@ -26,7 +26,7 @@ function conv(e: Element, forcePlain = false): string {
     case 'sSubSup': return `<msubsup>${part(e, 'e')}${part(e, 'sub')}${part(e, 'sup')}</msubsup>`
     case 'sPre': return `<mmultiscripts>${part(e, 'e')}<mprescripts/>${part(e, 'sub')}${part(e, 'sup')}</mmultiscripts>`
     case 'nary': {
-      const p = child(e, 'naryPr'), c = v(child(p, 'chr')) ?? '∫', lim = v(child(p, 'limLoc')) ?? (/[∫∬∭∮]/.test(c) ? 'subSup' : 'undOvr'), o = `<mo>${c}</mo>`
+      const p = child(e, 'naryPr'), c = v(child(p, 'chr')) ?? '∫', lim = v(child(p, 'limLoc')) ?? (/[∫∬∭∮]/.test(c) ? 'subSup' : 'undOvr'), o = `<mo>${esc(c)}</mo>`
       const s = child(e, 'sub'), t = child(e, 'sup'), hs = !!s && !/^(1|on|true)$/.test(v(child(p, 'subHide')) ?? '') && !!s.textContent, ht = !!t && !/^(1|on|true)$/.test(v(child(p, 'supHide')) ?? '') && !!t.textContent, [a, b, ab] = lim === 'undOvr' ? ['munder', 'mover', 'munderover'] : ['msub', 'msup', 'msubsup']
       return row((hs && ht ? `<${ab}>${o}${part(e, 'sub')}${part(e, 'sup')}</${ab}>` : hs ? `<${a}>${o}${part(e, 'sub')}</${a}>` : ht ? `<${b}>${o}${part(e, 'sup')}</${b}>` : o) + inner(child(e, 'e')))
     }
@@ -34,7 +34,7 @@ function conv(e: Element, forcePlain = false): string {
       const p = child(e, 'dPr'), g = (n: string, d: string) => { const x = child(p, n); return x ? v(x) ?? '' : d }, b = g('begChr', '('), z = g('endChr', ')'), s = g('sepChr', '|')
       return row((b ? `<mo stretchy="true" fence="true">${esc(b)}</mo>` : '') + kids(e).filter(k => k.localName === 'e').map(k => row(inner(k))).join(`<mo>${esc(s)}</mo>`) + (z ? `<mo stretchy="true" fence="true">${esc(z)}</mo>` : ''))
     }
-    case 'acc': { const c = v(child(child(e, 'accPr'), 'chr')) ?? '\u0302'; return `<mover accent="true">${part(e, 'e')}<mo stretchy="${c === '\u20D7' ? 'true' : 'false'}">${ACC[c] ?? c}</mo></mover>` }
+    case 'acc': { const c = v(child(child(e, 'accPr'), 'chr')) ?? '\u0302'; return `<mover accent="true">${part(e, 'e')}<mo stretchy="${c === '\u20D7' ? 'true' : 'false'}">${ACC[c] ?? esc(c)}</mo></mover>` }
     case 'bar': return v(child(child(e, 'barPr'), 'pos')) === 'top' ? `<mover>${part(e, 'e')}<mo stretchy="true">¯</mo></mover>` : `<munder>${part(e, 'e')}<mo stretchy="true">_</mo></munder>`
     case 'groupChr': { const p = child(e, 'groupChrPr'), c = v(child(p, 'chr')) ?? '⏟', top = v(child(p, 'pos')) === 'top', t = top ? 'mover' : 'munder'; return `<${t}>${part(e, 'e')}<mo stretchy="true">${esc(c)}</mo></${t}>` }
     case 'limLow': return `<munder>${part(e, 'e')}${part(e, 'lim')}</munder>`
